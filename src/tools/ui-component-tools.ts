@@ -1,8 +1,8 @@
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import type { ToolHandler, ServerState } from "../index.js";
-import { resolveProjectPath } from "../utils/path-utils.js";
+import { getProjectRelativePath, resolveProjectPath } from "../utils/path-utils.js";
 
 // Button definition schema
 const ButtonSchema = z.object({
@@ -16,6 +16,10 @@ interface GeneratedButton {
   nodeName: string;
   signalName: string;
   handlerName: string;
+}
+
+function toResourcePath(input: string, projectPath: string | null): string {
+  return `res://${getProjectRelativePath(resolveProjectPath(input, projectPath), projectPath).replace(/\\/g, "/")}`;
 }
 
 function toScriptPath(scenePath: string): string {
@@ -155,12 +159,12 @@ export function registerUIComponentTools(
       };
 
       const normalizedButtons = normalizeButtons(buttons);
-      const gdScriptPath = toScriptPath(scenePath);
+      const gdScriptPath = toResourcePath(toScriptPath(scenePath), state.projectPath);
 
       const content = generateMenuScene(
         title,
         normalizedButtons,
-        theme_path,
+        theme_path ? toResourcePath(theme_path, state.projectPath) : undefined,
         background_color,
         centered ?? true,
         button_min_width ?? 200,
@@ -174,7 +178,7 @@ export function registerUIComponentTools(
       await fs.writeFile(outputPath, content, "utf-8");
 
       // Generate accompanying script
-      const scriptPath = outputPath.replace(".tscn", ".gd");
+      const scriptPath = toScriptPath(outputPath);
       const scriptContent = generateMenuScript(normalizedButtons, centered ?? true);
       await fs.writeFile(scriptPath, scriptContent, "utf-8");
 
@@ -209,9 +213,9 @@ export function registerUIComponentTools(
         theme_path?: string;
       };
 
-      const gdScriptPath = toScriptPath(scenePath);
+      const gdScriptPath = toResourcePath(toScriptPath(scenePath), state.projectPath);
 
-      const content = generateHUDScene(elements, layout || "top_bar", theme_path, gdScriptPath);
+      const content = generateHUDScene(elements, layout || "top_bar", theme_path ? toResourcePath(theme_path, state.projectPath) : undefined, gdScriptPath);
 
       const outputPath = resolveProjectPath(scenePath, state.projectPath);
 
@@ -219,7 +223,7 @@ export function registerUIComponentTools(
       await fs.writeFile(outputPath, content, "utf-8");
 
       // Generate script
-      const scriptPath = outputPath.replace(".tscn", ".gd");
+      const scriptPath = toScriptPath(outputPath);
       const scriptContent = generateHUDScript(elements, layout || "top_bar");
       await fs.writeFile(scriptPath, scriptContent, "utf-8");
 
@@ -270,13 +274,13 @@ export function registerUIComponentTools(
           : [{ text: "OK", signal: "confirmed" }]);
 
       const normalizedButtons = normalizeButtons(dialogButtons);
-      const gdScriptPath = toScriptPath(scenePath);
+      const gdScriptPath = toResourcePath(toScriptPath(scenePath), state.projectPath);
 
       const content = generateDialogScene(
         title,
         message,
         normalizedButtons,
-        theme_path,
+        theme_path ? toResourcePath(theme_path, state.projectPath) : undefined,
         width ?? 400,
         gdScriptPath
       );
@@ -287,7 +291,7 @@ export function registerUIComponentTools(
       await fs.writeFile(outputPath, content, "utf-8");
 
       // Generate script
-      const scriptPath = outputPath.replace(".tscn", ".gd");
+      const scriptPath = toScriptPath(outputPath);
       const scriptContent = generateDialogScript(normalizedButtons);
       await fs.writeFile(scriptPath, scriptContent, "utf-8");
 
@@ -331,7 +335,7 @@ export function registerUIComponentTools(
         title,
         size,
         position || "center",
-        theme_path,
+        theme_path ? toResourcePath(theme_path, state.projectPath) : undefined,
         content_type || "vbox"
       );
 
@@ -456,6 +460,7 @@ function generateMenuScript(buttons: GeneratedButton[], centered: boolean = true
 
   // Ready function
   script += `func _ready() -> void:\n`;
+  if (buttons.length === 0) script += `\tpass\n`;
   for (const button of buttons) {
     script += `\t$${basePath}/${button.nodeName}Button.pressed.connect(${button.handlerName})\n`;
   }
@@ -802,6 +807,7 @@ function generateDialogScript(buttons: GeneratedButton[]): string {
 
   // Ready
   script += `func _ready() -> void:\n`;
+  if (buttons.length === 0) script += `\tpass\n`;
   for (const button of buttons) {
     script += `\t$CenterContainer/Panel/VBox/Buttons/${button.nodeName}Button.pressed.connect(${button.handlerName})\n`;
   }

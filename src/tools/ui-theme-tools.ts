@@ -1,5 +1,5 @@
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import type { ToolHandler, ServerState } from "../index.js";
 import { resolveProjectPath } from "../utils/path-utils.js";
@@ -325,15 +325,15 @@ function generateThemeFile(
 
       if (boxData.bg_color) {
         const c = boxData.bg_color as { r: number; g: number; b: number; a?: number };
-        content += `bg_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a || 1})\n`;
+        content += `bg_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a ?? 1})\n`;
       }
 
       if (boxData.border_color) {
         const c = boxData.border_color as { r: number; g: number; b: number; a?: number };
-        content += `border_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a || 1})\n`;
+        content += `border_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a ?? 1})\n`;
       }
 
-      if (boxData.border_width) {
+      if (boxData.border_width !== undefined) {
         const w = boxData.border_width as number;
         content += `border_width_left = ${w}\n`;
         content += `border_width_top = ${w}\n`;
@@ -341,7 +341,7 @@ function generateThemeFile(
         content += `border_width_bottom = ${w}\n`;
       }
 
-      if (boxData.corner_radius) {
+      if (boxData.corner_radius !== undefined) {
         const r = boxData.corner_radius as number;
         content += `corner_radius_top_left = ${r}\n`;
         content += `corner_radius_top_right = ${r}\n`;
@@ -349,10 +349,10 @@ function generateThemeFile(
         content += `corner_radius_bottom_left = ${r}\n`;
       }
 
-      if (boxData.content_margin_left) content += `content_margin_left = ${boxData.content_margin_left}\n`;
-      if (boxData.content_margin_right) content += `content_margin_right = ${boxData.content_margin_right}\n`;
-      if (boxData.content_margin_top) content += `content_margin_top = ${boxData.content_margin_top}\n`;
-      if (boxData.content_margin_bottom) content += `content_margin_bottom = ${boxData.content_margin_bottom}\n`;
+      if (boxData.content_margin_left !== undefined) content += `content_margin_left = ${boxData.content_margin_left}\n`;
+      if (boxData.content_margin_right !== undefined) content += `content_margin_right = ${boxData.content_margin_right}\n`;
+      if (boxData.content_margin_top !== undefined) content += `content_margin_top = ${boxData.content_margin_top}\n`;
+      if (boxData.content_margin_bottom !== undefined) content += `content_margin_bottom = ${boxData.content_margin_bottom}\n`;
 
       content += `\n`;
       styleboxIds[key] = subResourceId;
@@ -382,8 +382,8 @@ function generateThemeFile(
 
   // Colors
   if (colors.text) {
-    content += `Button/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a || 1})\n`;
-    content += `Label/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a || 1})\n`;
+    content += `Button/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a ?? 1})\n`;
+    content += `Label/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a ?? 1})\n`;
   }
 
   // Font sizes
@@ -405,27 +405,27 @@ function generateStyleBoxFlat(
 ): string {
   let content = `[gd_resource type="StyleBoxFlat" format=3]\n\n[resource]\n`;
 
-  content += `bg_color = Color(${bgColor.r}, ${bgColor.g}, ${bgColor.b}, ${bgColor.a || 1})\n`;
+  content += `bg_color = Color(${bgColor.r}, ${bgColor.g}, ${bgColor.b}, ${bgColor.a ?? 1})\n`;
 
   if (borderColor) {
-    content += `border_color = Color(${borderColor.r}, ${borderColor.g}, ${borderColor.b}, ${borderColor.a || 1})\n`;
+    content += `border_color = Color(${borderColor.r}, ${borderColor.g}, ${borderColor.b}, ${borderColor.a ?? 1})\n`;
   }
 
-  if (borderWidth) {
+  if (borderWidth !== undefined) {
     content += `border_width_left = ${borderWidth}\n`;
     content += `border_width_top = ${borderWidth}\n`;
     content += `border_width_right = ${borderWidth}\n`;
     content += `border_width_bottom = ${borderWidth}\n`;
   }
 
-  if (cornerRadius) {
+  if (cornerRadius !== undefined) {
     content += `corner_radius_top_left = ${cornerRadius}\n`;
     content += `corner_radius_top_right = ${cornerRadius}\n`;
     content += `corner_radius_bottom_right = ${cornerRadius}\n`;
     content += `corner_radius_bottom_left = ${cornerRadius}\n`;
   }
 
-  if (contentMargins) {
+  if (contentMargins !== undefined) {
     content += `content_margin_left = ${contentMargins}\n`;
     content += `content_margin_top = ${contentMargins}\n`;
     content += `content_margin_right = ${contentMargins}\n`;
@@ -433,10 +433,10 @@ function generateStyleBoxFlat(
   }
 
   if (shadowColor) {
-    content += `shadow_color = Color(${shadowColor.r}, ${shadowColor.g}, ${shadowColor.b}, ${shadowColor.a || 1})\n`;
+    content += `shadow_color = Color(${shadowColor.r}, ${shadowColor.g}, ${shadowColor.b}, ${shadowColor.a ?? 1})\n`;
   }
 
-  if (shadowSize) {
+  if (shadowSize !== undefined) {
     content += `shadow_size = ${shadowSize}\n`;
   }
 

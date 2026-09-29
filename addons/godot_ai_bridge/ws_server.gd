@@ -7,6 +7,8 @@ signal client_connected(peer_id: int)
 signal client_disconnected(peer_id: int)
 
 var port: int = 6550
+var pairing_token: String = ""
+const PROTOCOL_PREFIX := "godot-ai-bridge."
 
 var _tcp_server: TCPServer
 var _ws_peers: Dictionary = {}  # peer_id -> {peer: WebSocketPeer, stream: StreamPeerTCP}
@@ -18,6 +20,8 @@ func _ready() -> void:
 
 
 func start() -> Error:
+	if pairing_token.length() != 64:
+		return ERR_UNAUTHORIZED
 	_tcp_server = TCPServer.new()
 	var err = _tcp_server.listen(port, "127.0.0.1")
 	if err != OK:
@@ -55,6 +59,7 @@ func _poll() -> void:
 		if stream:
 			print("[AI Bridge] New TCP connection!")
 			var ws_peer = WebSocketPeer.new()
+			ws_peer.supported_protocols = PackedStringArray([PROTOCOL_PREFIX + pairing_token])
 			# Let WebSocketPeer handle the handshake itself
 			var err = ws_peer.accept_stream(stream)
 			if err == OK:
@@ -74,6 +79,9 @@ func _poll() -> void:
 		var state = peer.get_ready_state()
 
 		if state == WebSocketPeer.STATE_OPEN:
+			if peer.get_selected_protocol() != PROTOCOL_PREFIX + pairing_token:
+				peer.close(1008, "Pairing required")
+				continue
 			if not data["connected"]:
 				data["connected"] = true
 				print("[AI Bridge] Client connected: ", peer_id)
@@ -82,7 +90,6 @@ func _poll() -> void:
 			while peer.get_available_packet_count() > 0:
 				var packet = peer.get_packet()
 				var msg = packet.get_string_from_utf8()
-				print("[AI Bridge] Received message: ", msg.substr(0, 80))
 				message_received.emit(peer_id, msg)
 
 		elif state == WebSocketPeer.STATE_CLOSED:
@@ -102,5 +109,4 @@ func send_message(peer_id: int, message: String) -> Error:
 	if peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return ERR_CONNECTION_ERROR
 
-	print("[AI Bridge] Sending message: ", message.substr(0, 80))
 	return peer.send_text(message)

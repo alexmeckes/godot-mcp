@@ -5,7 +5,8 @@
  * for AnimationPlayer/AnimationTree nodes.
  */
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
+import { splitGodotStatements, splitGodotList } from "../parsers/godot-text.js";
 import * as path from "path";
 import { TscnParser } from "../parsers/tscn-parser.js";
 import { getProjectRelativePath, resolveProjectDirectory, resolveProjectPath, } from "../utils/path-utils.js";
@@ -549,7 +550,31 @@ function normalizeClip(input) {
         tracks,
     };
 }
+const animationSources = new WeakMap();
+const originalTrackKeys = new WeakMap();
+const originalKeyValues = new WeakMap();
 export function serializeAnimationClipContent(clip) {
+    const source = animationSources.get(clip);
+    if (source) {
+        let inResource = false;
+        return source.map(statement => {
+            if (statement.startsWith("[")) {
+                inResource = statement === "[resource]";
+                return statement;
+            }
+            if (!inResource)
+                return statement;
+            const match = statement.match(/^tracks\/(\d+)\/keys\s*=/);
+            if (!match)
+                return statement;
+            const track = clip.tracks[Number(match[1])];
+            if (!track)
+                throw new Error("Cannot remove tracks through keyframe editing");
+            if (originalTrackKeys.get(track) === JSON.stringify(track.keyframes))
+                return statement;
+            return `tracks/${match[1]}/keys = ${serializeTrackKeys(track)}`;
+        }).join("\n") + "\n";
+    }
     const lines = [];
     lines.push('[gd_resource type="Animation" format=3]');
     lines.push("");
@@ -569,13 +594,22 @@ export function serializeAnimationClipContent(clip) {
     return `${lines.join("\n")}\n`;
 }
 export function parseAnimationClipContent(content) {
-    const lines = content.split("\n");
+    const lines = splitGodotStatements(content);
+    if (!lines[0]?.match(/^\[gd_resource\s+.*type="Animation"/))
+        throw new Error("Expected an Animation text resource");
     let length = 1;
     let loopMode = "none";
     let step = 1 / 30;
     const partialTracks = new Map();
+    let inResource = false;
     for (const rawLine of lines) {
         const line = rawLine.trim();
+        if (line.startsWith("[")) {
+            inResource = line === "[resource]";
+            continue;
+        }
+        if (!inResource)
+            continue;
         if (line.startsWith("length =")) {
             length = parseFloatSafe(line.slice("length =".length).trim(), 1);
             continue;
@@ -591,6 +625,8 @@ export function parseAnimationClipContent(content) {
         }
         const typeMatch = line.match(/^tracks\/(\d+)\/type\s*=\s*"([^"]+)"$/);
         if (typeMatch) {
+            if (typeMatch[2] !== "value")
+                throw new Error(`Unsupported animation track type: ${typeMatch[2]}`);
             const index = parseIntSafe(typeMatch[1], 0);
             if (!partialTracks.has(index))
                 partialTracks.set(index, {});
@@ -621,7 +657,7 @@ export function parseAnimationClipContent(content) {
             partialTracks.set(index, track);
             continue;
         }
-        const keysMatch = line.match(/^tracks\/(\d+)\/keys\s*=\s*(\{.*\})$/);
+        const keysMatch = line.match(/^tracks\/(\d+)\/keys\s*=\s*(\{[\s\S]*\})$/);
         if (keysMatch) {
             const index = parseIntSafe(keysMatch[1], 0);
             const track = partialTracks.get(index) || {};
@@ -631,6 +667,8 @@ export function parseAnimationClipContent(content) {
             partialTracks.set(index, track);
         }
     }
+    if ([...partialTracks.keys()].some((key, index) => key !== index))
+        throw new Error("Unsupported noncontiguous animation tracks");
     const tracks = Array.from(partialTracks.entries())
         .sort((a, b) => a[0] - b[0])
         .map(([, track]) => ({
@@ -638,34 +676,37 @@ export function parseAnimationClipContent(content) {
         interpolation: track.interpolation || "linear",
         updateMode: track.updateMode || "continuous",
         loopWrap: track.loopWrap ?? true,
-        keyframes: track.keyframes || [],
+        keyframes: track.keyframes ?? (() => { throw new Error("Missing or unsupported animation keys"); })(),
     }));
-    return {
-        length,
-        loopMode,
-        step,
-        tracks,
-    };
+    const clip = { length, loopMode, step, tracks };
+    animationSources.set(clip, lines);
+    for (const track of tracks)
+        originalTrackKeys.set(track, JSON.stringify(track.keyframes));
+    return clip;
 }
 function parseTrackKeys(keysLiteral) {
+    const fields = parseDictionary(keysLiteral);
+    if (Object.keys(fields).some(key => !["times", "transitions", "update", "values"].includes(key)))
+        throw new Error("Unsupported animation key dictionary fields");
     const timesMatch = keysLiteral.match(/"times"\s*:\s*PackedFloat32Array\(([^)]*)\)/);
     const transitionsMatch = keysLiteral.match(/"transitions"\s*:\s*PackedFloat32Array\(([^)]*)\)/);
     const updateMatch = keysLiteral.match(/"update"\s*:\s*(\d+)/);
-    const valuesMatch = keysLiteral.match(/"values"\s*:\s*\[(.*)]\s*}/);
+    const valuesMatch = keysLiteral.match(/"values"\s*:\s*\[([\s\S]*)]\s*}/);
     const times = parsePackedFloatArray(timesMatch?.[1]);
     const transitions = parsePackedFloatArray(transitionsMatch?.[1]);
     const updateMode = UPDATE_MODE_FROM_ID[parseIntSafe(updateMatch?.[1], 0)] || "continuous";
-    const values = valuesMatch
-        ? splitTopLevel(valuesMatch[1], ",").map((part) => parseVariant(part.trim()))
-        : [];
-    const length = Math.min(times.length, values.length);
+    const valueLiterals = valuesMatch ? splitTopLevel(valuesMatch[1], ",") : [];
+    const values = valueLiterals.map(part => parseVariant(part.trim()));
+    if (updateMatch && !(Number(updateMatch[1]) in UPDATE_MODE_FROM_ID))
+        throw new Error("Unsupported animation update mode");
+    if (!timesMatch || !valuesMatch || times.length !== values.length || (transitionsMatch && transitions.length !== times.length))
+        throw new Error("Unsupported or inconsistent animation keys");
+    const length = times.length;
     const keyframes = [];
     for (let i = 0; i < length; i++) {
-        keyframes.push({
-            time: times[i],
-            value: values[i],
-            transition: transitions[i] ?? 1,
-        });
+        const keyframe = { time: times[i], value: values[i], transition: transitions[i] ?? 1 };
+        keyframes.push(keyframe);
+        originalKeyValues.set(keyframe, { json: JSON.stringify(values[i]), literal: valueLiterals[i] });
     }
     return { keyframes, updateMode };
 }
@@ -683,7 +724,10 @@ function parsePackedFloatArray(raw) {
 function serializeTrackKeys(track) {
     const times = track.keyframes.map((keyframe) => formatNumber(keyframe.time));
     const transitions = track.keyframes.map((keyframe) => formatNumber(keyframe.transition));
-    const values = track.keyframes.map((keyframe) => serializeVariant(keyframe.value));
+    const values = track.keyframes.map((keyframe) => {
+        const original = originalKeyValues.get(keyframe);
+        return original?.json === JSON.stringify(keyframe.value) ? original.literal : serializeVariant(keyframe.value);
+    });
     return `{"times": PackedFloat32Array(${times.join(", ")}), "transitions": PackedFloat32Array(${transitions.join(", ")}), "update": ${UPDATE_MODE_TO_ID[track.updateMode]}, "values": [${values.join(", ")}]} `;
 }
 function serializeVariant(value) {
@@ -694,9 +738,6 @@ function serializeVariant(value) {
     if (typeof value === "number")
         return formatNumber(value);
     if (typeof value === "string") {
-        if (isGodotLiteral(value)) {
-            return value;
-        }
         return `"${escapeString(value)}"`;
     }
     if (Array.isArray(value)) {
@@ -704,6 +745,8 @@ function serializeVariant(value) {
     }
     if (typeof value === "object" && value !== null) {
         const obj = value;
+        if (obj._type === "Raw")
+            return TscnParser.serializeValue(obj);
         if (obj._type === "Vector2") {
             return `Vector2(${formatNumber(Number(obj.x ?? 0))}, ${formatNumber(Number(obj.y ?? 0))})`;
         }
@@ -737,7 +780,7 @@ function parseVariant(raw) {
     if (/^-?\d+\.\d+$/.test(value))
         return parseFloat(value);
     if (value.startsWith('"') && value.endsWith('"')) {
-        return unescapeString(value.slice(1, -1));
+        return TscnParser.parseValue(value);
     }
     if (value.startsWith("Vector2(")) {
         const params = splitTopLevel(value.slice(8, -1), ",");
@@ -781,9 +824,9 @@ function parseVariant(raw) {
         return splitTopLevel(inner, ",").map((part) => parseVariant(part));
     }
     if (value.startsWith("{") && value.endsWith("}")) {
-        return parseDictionary(value);
+        return { _type: "Raw", value };
     }
-    return value;
+    return { _type: "Raw", value };
 }
 function parseDictionary(raw) {
     const inner = raw.slice(1, -1).trim();
@@ -804,46 +847,7 @@ function parseDictionary(raw) {
     return result;
 }
 function splitTopLevel(value, separator) {
-    const result = [];
-    let current = "";
-    let parenDepth = 0;
-    let bracketDepth = 0;
-    let braceDepth = 0;
-    let inString = false;
-    for (let i = 0; i < value.length; i++) {
-        const char = value[i];
-        const previous = value[i - 1];
-        if (char === '"' && previous !== "\\") {
-            inString = !inString;
-        }
-        if (!inString) {
-            if (char === "(")
-                parenDepth++;
-            if (char === ")")
-                parenDepth--;
-            if (char === "[")
-                bracketDepth++;
-            if (char === "]")
-                bracketDepth--;
-            if (char === "{")
-                braceDepth++;
-            if (char === "}")
-                braceDepth--;
-            if (char === separator &&
-                parenDepth === 0 &&
-                bracketDepth === 0 &&
-                braceDepth === 0) {
-                result.push(current.trim());
-                current = "";
-                continue;
-            }
-        }
-        current += char;
-    }
-    if (current.trim()) {
-        result.push(current.trim());
-    }
-    return result;
+    return splitGodotList(value, separator);
 }
 function findTopLevelSeparator(value, separator) {
     let parenDepth = 0;
@@ -932,7 +936,7 @@ function formatNumber(value) {
     if (Number.isInteger(value)) {
         return String(value);
     }
-    return Number(value.toFixed(6)).toString();
+    return String(value);
 }
 async function findFiles(dir, extensions) {
     const results = [];

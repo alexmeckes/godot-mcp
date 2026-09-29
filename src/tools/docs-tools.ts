@@ -3,11 +3,12 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import type { ToolHandler, ServerState } from "../index.js";
 import { isMutatingToolName, usesEditorBridgeTool } from "../utils/tool-metadata.js";
+import { resolveProjectPath } from "../utils/path-utils.js";
 
 // Godot 4.x class documentation (commonly used classes)
 const GODOT_DOCS: Record<string, ClassDoc> = {
@@ -1131,7 +1132,9 @@ function buildToolTemplate(toolName: string, tool: ToolHandler): Record<string, 
   const inputs = describeToolInputs(tool.inputSchema);
   const constraints: string[] = [];
 
-  if (!usesEditorBridgeTool(toolName)) {
+  if (toolName === "godot_init_project") {
+    constraints.push("Creates a new project at the supplied projectPath. Refuses existing output files unless overwrite is explicitly enabled.");
+  } else if (!usesEditorBridgeTool(toolName)) {
     constraints.push("Filesystem paths are restricted to the configured project root.");
   }
 
@@ -1628,13 +1631,15 @@ export function registerDocsTools(
         .boolean()
         .default(true)
         .describe("Include the AI Bridge plugin"),
+      overwrite: z.boolean().default(false).describe("Explicitly replace conflicting generated files in an existing project (destructive)"),
     }),
     handler: async (args) => {
-      const { projectPath, projectName, template, includeAiBridge } = args as {
+      const { projectPath, projectName, template, includeAiBridge, overwrite = false } = args as {
         projectPath: string;
         projectName: string;
         template: string;
         includeAiBridge: boolean;
+        overwrite?: boolean;
       };
 
       const fullPath = path.resolve(projectPath);
@@ -1642,6 +1647,21 @@ export function registerDocsTools(
       const pluginFiles = includeAiBridge
         ? await loadAiBridgePluginFiles()
         : {};
+      const templateFiles = await generateTemplateFiles(template, projectName);
+      const outputFiles = ["project.godot", ".gitignore", ...Object.keys(templateFiles), ...Object.keys(pluginFiles)];
+      for (const filename of outputFiles) resolveProjectPath(filename, fullPath);
+      // Check all targets before creating anything. lstat also rejects dangling symlinks.
+      if (!overwrite) {
+        for (const filename of outputFiles) {
+          const target = resolveProjectPath(filename, fullPath);
+          const exists = await fs.lstat(target).then(() => true, error => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          });
+          if (exists) throw new Error(`Refusing to overwrite existing project file: ${target}. Use overwrite=true only to intentionally replace generated files.`);
+        }
+      }
+      const writeOptions = { flag: overwrite ? "w" : "wx" };
 
       // Create directory structure
       const dirs = [
@@ -1661,12 +1681,12 @@ export function registerDocsTools(
       }
 
       for (const dir of dirs) {
-        await fs.mkdir(path.join(fullPath, dir), { recursive: true });
+        await fs.mkdir(dir ? resolveProjectPath(dir, fullPath) : fullPath, { recursive: true });
       }
 
       // Create project.godot
       const projectGodot = generateProjectGodot(projectName, template, includeAiBridge);
-      await fs.writeFile(path.join(fullPath, "project.godot"), projectGodot);
+      await fs.writeFile(resolveProjectPath("project.godot", fullPath), projectGodot, writeOptions);
 
       // Create .gitignore
       const gitignore = `# Godot
@@ -1680,20 +1700,19 @@ export_presets.cfg
 data_*/
 mono_crash.*.json
 `;
-      await fs.writeFile(path.join(fullPath, ".gitignore"), gitignore);
+      await fs.writeFile(resolveProjectPath(".gitignore", fullPath), gitignore, writeOptions);
 
       // Create template-specific files
-      const templateFiles = await generateTemplateFiles(template, projectName);
       for (const [filePath, content] of Object.entries(templateFiles)) {
-        const fullFilePath = path.join(fullPath, filePath);
+        const fullFilePath = resolveProjectPath(filePath, fullPath);
         await fs.mkdir(path.dirname(fullFilePath), { recursive: true });
-        await fs.writeFile(fullFilePath, content);
+        await fs.writeFile(fullFilePath, content, writeOptions);
       }
 
       // Copy AI Bridge plugin if requested
       if (includeAiBridge) {
         for (const [filePath, content] of Object.entries(pluginFiles)) {
-          await fs.writeFile(path.join(fullPath, filePath), content);
+          await fs.writeFile(resolveProjectPath(filePath, fullPath), content, writeOptions);
         }
       }
 
@@ -1735,7 +1754,7 @@ function generateProjectGodot(
   config.push("");
   config.push("[application]");
   config.push("");
-  config.push(`config/name="${projectName}"`);
+  config.push(`config/name=${JSON.stringify(projectName)}`);
 
   // Set main scene based on template
   if (template !== "empty") {
@@ -1961,7 +1980,7 @@ offset_bottom = -20.0
 
 [node name="TitleLabel" type="Label" parent="VBoxContainer"]
 layout_mode = 2
-text = "${projectName}"
+text = ${JSON.stringify(projectName)}
 horizontal_alignment = 1
 
 [node name="HSeparator" type="HSeparator" parent="VBoxContainer"]

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
-import { resolveProjectPath } from "../utils/path-utils.js";
+import { getProjectRelativePath, resolveProjectPath } from "../utils/path-utils.js";
 // Anchor presets matching Godot's built-in presets
 const ANCHOR_PRESETS = {
     top_left: { preset: 0, anchor_left: 0, anchor_top: 0, anchor_right: 0, anchor_bottom: 0 },
@@ -21,6 +21,9 @@ const ANCHOR_PRESETS = {
     hcenter_wide: { preset: 14, anchor_left: 0.5, anchor_top: 0, anchor_right: 0.5, anchor_bottom: 1 },
     full_rect: { preset: 15, anchor_left: 0, anchor_top: 0, anchor_right: 1, anchor_bottom: 1 },
 };
+function toResourcePath(input, projectPath) {
+    return input === undefined ? undefined : `res://${getProjectRelativePath(resolveProjectPath(input, projectPath), projectPath).replace(/\\/g, "/")}`;
+}
 export function registerUILayoutTools(tools, state) {
     // List anchor presets
     tools.set("godot_ui_list_anchors", {
@@ -151,7 +154,7 @@ export function registerUILayoutTools(tools, state) {
         }),
         handler: async (args) => {
             const { path: scenePath, layout_type, theme_path, options } = args;
-            const content = generateLayoutScene(layout_type, theme_path, options || {});
+            const content = generateLayoutScene(layout_type, toResourcePath(theme_path, state.projectPath), options || {});
             const outputPath = resolveProjectPath(scenePath, state.projectPath);
             await fs.mkdir(path.dirname(outputPath), { recursive: true });
             await fs.writeFile(outputPath, content, "utf-8");
@@ -238,7 +241,7 @@ export function registerUILayoutTools(tools, state) {
         }),
         handler: async (args) => {
             const { path: scenePath, container_type, anchor_preset, properties, theme_path } = args;
-            const content = generateContainerScene(container_type, anchor_preset || "full_rect", properties || {}, theme_path);
+            const content = generateContainerScene(container_type, anchor_preset || "full_rect", properties || {}, toResourcePath(theme_path, state.projectPath));
             const outputPath = resolveProjectPath(scenePath, state.projectPath);
             await fs.mkdir(path.dirname(outputPath), { recursive: true });
             await fs.writeFile(outputPath, content, "utf-8");
@@ -301,7 +304,7 @@ function generateLayoutScene(layoutType, themePath, options) {
     let content = `[gd_scene load_steps=1 format=3]\n\n`;
     if (themePath) {
         content = `[gd_scene load_steps=2 format=3]\n\n`;
-        content += `[ext_resource type="Theme" path="${themePath}" id="theme_1"]\n\n`;
+        content += `[ext_resource type="Theme" path=${JSON.stringify(themePath)} id="theme_1"]\n\n`;
     }
     // Root control
     content += `[node name="Layout" type="Control"]\n`;
@@ -458,7 +461,7 @@ function generateContainerScene(containerType, anchorPreset, properties, themePa
     let content = `[gd_scene load_steps=1 format=3]\n\n`;
     if (themePath) {
         content = `[gd_scene load_steps=2 format=3]\n\n`;
-        content += `[ext_resource type="Theme" path="${themePath}" id="theme_1"]\n\n`;
+        content += `[ext_resource type="Theme" path=${JSON.stringify(themePath)} id="theme_1"]\n\n`;
     }
     const anchor = ANCHOR_PRESETS[anchorPreset] || ANCHOR_PRESETS.full_rect;
     content += `[node name="${containerType.replace("Container", "")}" type="${containerType}"]\n`;

@@ -5,7 +5,8 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import { splitGodotStatements } from "../parsers/godot-text.js";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import { TscnParser, ParsedScene, SceneNode } from "../parsers/tscn-parser.js";
 import type { ToolHandler, ServerState } from "../index.js";
@@ -259,7 +260,8 @@ export function registerAudioTools(
         inputPath || (await getProjectDefaultBusLayoutPath(state.projectPath));
       const fullPath = resolveProjectPath(resPath, state.projectPath);
 
-      const existing = await readBusLayoutIfPresent(fullPath);
+      const originalContent = await readBusLayoutTextIfPresent(fullPath);
+      const existing = originalContent ? parseAudioBusLayoutContent(originalContent) : [];
       const index = existing.findIndex((bus) => bus.name === name);
 
       if (index === -1 && !createIfMissing) {
@@ -289,7 +291,7 @@ export function registerAudioTools(
 
       const normalized = normalizeBuses(existing);
       await fs.mkdir(path.dirname(fullPath), { recursive: true });
-      await fs.writeFile(fullPath, serializeAudioBusLayoutContent(normalized), "utf-8");
+      await fs.writeFile(fullPath, updateAudioBusLayoutContent(originalContent, normalized), "utf-8");
 
       return {
         success: true,
@@ -327,7 +329,8 @@ export function registerAudioTools(
       if (name === "Master") {
         throw new Error("Cannot remove 'Master' bus");
       }
-      const existing = await readBusLayoutIfPresent(fullPath);
+      const originalContent = await readBusLayoutTextIfPresent(fullPath);
+      const existing = originalContent ? parseAudioBusLayoutContent(originalContent) : [];
       const filtered = existing.filter((bus) => bus.name !== name);
       const removed = filtered.length !== existing.length;
 
@@ -339,7 +342,7 @@ export function registerAudioTools(
         const normalized = normalizeBuses(filtered);
         await fs.writeFile(
           fullPath,
-          serializeAudioBusLayoutContent(normalized),
+          updateAudioBusLayoutContent(originalContent, normalized),
           "utf-8"
         );
       }
@@ -570,7 +573,8 @@ export function registerAudioTools(
       const resPath =
         inputPath || (await getProjectDefaultBusLayoutPath(state.projectPath));
       const fullPath = resolveProjectPath(resPath, state.projectPath);
-      const existing = await readBusLayoutIfPresent(fullPath);
+      const originalContent = await readBusLayoutTextIfPresent(fullPath);
+      const existing = originalContent ? parseAudioBusLayoutContent(originalContent) : [];
       const profileData = AUDIO_MIX_PROFILES[profile];
 
       const result = applyMixProfileToBuses(
@@ -581,7 +585,7 @@ export function registerAudioTools(
 
       const normalized = normalizeBuses(result.buses);
       await fs.mkdir(path.dirname(fullPath), { recursive: true });
-      await fs.writeFile(fullPath, serializeAudioBusLayoutContent(normalized), "utf-8");
+      await fs.writeFile(fullPath, updateAudioBusLayoutContent(originalContent, normalized), "utf-8");
 
       return {
         success: true,
@@ -619,16 +623,15 @@ export function serializeAudioBusLayoutContent(buses: AudioBus[]): string {
 
 export function parseAudioBusLayoutContent(content: string): AudioBus[] {
   const map = new Map<number, Partial<AudioBus>>();
-  const chunks = content
-    .replace(/\r/g, "")
-    .split("\n")
-    .flatMap((line) => line.split(/(?=bus\/\d+\/)/g));
+  const statements = audioStatements(content);
+  const resourceIndex = statements.indexOf("[resource]");
+  const chunks = resourceIndex >= 0 ? statements.slice(resourceIndex + 1) : statements;
 
   for (const chunk of chunks) {
     const line = chunk.trim();
     if (!line.startsWith("bus/")) continue;
 
-    const match = line.match(/^bus\/(\d+)\/([a-z_]+)\s*=\s*(.+)$/);
+    const match = line.match(/^bus\/(\d+)\/([^=]+?)\s*=\s*(.+)$/s);
     if (!match) continue;
 
     const index = parseInt(match[1], 10);
@@ -648,8 +651,8 @@ export function parseAudioBusLayoutContent(content: string): AudioBus[] {
 
   return Array.from(map.entries())
     .sort((a, b) => a[0] - b[0])
-    .map(([, bus]) => ({
-      name: bus.name || "Bus",
+    .map(([index, bus]) => ({
+      name: bus.name || (index === 0 ? "Master" : `Bus${index}`),
       send: bus.send || "Master",
       volumeDb: bus.volumeDb ?? 0,
       mute: bus.mute ?? false,
@@ -713,13 +716,61 @@ async function getProjectDefaultBusLayoutPath(
   }
 }
 
-async function readBusLayoutIfPresent(fullPath: string): Promise<AudioBus[]> {
+async function readBusLayoutTextIfPresent(fullPath: string): Promise<string | null> {
   try {
-    const content = await fs.readFile(fullPath, "utf-8");
-    return parseAudioBusLayoutContent(content);
-  } catch {
-    return [];
+    return await fs.readFile(fullPath, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
+}
+
+/** Keep the full resource document, including unknown fields and effect resources.
+ * Only bus assignments are edited/reindexed; unused subresources remain harmless.
+ */
+export function updateAudioBusLayoutContent(content: string | null, buses: AudioBus[]): string {
+  if (content === null) return serializeAudioBusLayoutContent(buses);
+  const statements = audioStatements(content);
+  if (!/^\[gd_resource\b[^\]]*type="AudioBusLayout"/.test(statements[0] || "")) {
+    throw new Error("Expected an AudioBusLayout resource; refusing to overwrite it");
+  }
+  const resourceIndex = statements.findIndex((statement) => statement === "[resource]");
+  if (resourceIndex < 0) throw new Error("AudioBusLayout is missing its resource section");
+  const originalNames = new Map<number, string>();
+  for (const statement of statements.slice(resourceIndex + 1)) {
+    const match = statement.match(/^bus\/(\d+)\/name\s*=\s*(.+)$/s);
+    if (match) originalNames.set(Number(match[1]), parseStringName(match[2]));
+  }
+  // Godot can omit the default Master name while retaining its volume/effects.
+  if (!originalNames.has(0)) originalNames.set(0, "Master");
+  const normalized = normalizeBuses(buses);
+  const startsAtZero = normalized[0]?.name === "Master";
+  const newIndices = new Map(normalized.map((bus, index) => [bus.name, index + (startsAtZero ? 0 : 1)]));
+  if (!newIndices.has("Master")) newIndices.set("Master", 0);
+  const removedNames = new Set([...originalNames.values()].filter((name) => !newIndices.has(name)));
+  const values = new Map<string, string>();
+  for (const statement of splitGodotStatements(serializeAudioBusLayoutContent(normalized))) {
+    const match = statement.match(/^(bus\/\d+\/[^=]+?)\s*=\s*(.+)$/s);
+    if (match) values.set(match[1], match[2]);
+  }
+  const result = statements.slice(0, resourceIndex + 1);
+  for (const statement of statements.slice(resourceIndex + 1)) {
+    const match = statement.match(/^bus\/(\d+)\/([^=]+?)\s*=\s*(.+)$/s);
+    if (!match) { result.push(statement); continue; }
+    const name = originalNames.get(Number(match[1]));
+    if (!name) throw new Error(`Cannot safely identify audio bus ${match[1]}`);
+    const nextIndex = newIndices.get(name);
+    if (nextIndex === undefined) continue; // Remove this bus's assignments only.
+    const key = `bus/${nextIndex}/${match[2]}`;
+    let value = values.get(key) ?? match[3];
+    if (match[2] === "send" && removedNames.has(parseStringName(value))) {
+      value = '&"Master"';
+    }
+    result.push(`${key} = ${value}`);
+    values.delete(key);
+  }
+  for (const [key, value] of values) result.push(`${key} = ${value}`);
+  return `${result.join("\n")}\n`;
 }
 
 export function buildEffectChainScript(
@@ -911,6 +962,14 @@ function stringifySceneValue(value: unknown): string | null {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (typeof value === "object") {
+    const literal = value as { _type?: unknown; value?: unknown };
+    if (literal._type === "Raw" && typeof literal.value === "string") {
+      // The scene parser preserves StringName and unknown Variants as Raw.
+      // Expose the bus name, not the parser's internal representation.
+      return literal.value.trim().startsWith('&"')
+        ? parseStringName(literal.value)
+        : literal.value;
+    }
     return JSON.stringify(value);
   }
   return String(value);
@@ -937,12 +996,42 @@ function boolOrUndefined(value: unknown): boolean | undefined {
 }
 
 function parseStringName(raw: string): string {
-  const trimmed = raw.trim();
-  const quotedMatch = trimmed.match(/^&?"([^"]*)"$/);
-  if (quotedMatch) {
-    return quotedMatch[1];
+  const trimmed = raw.trim().replace(/^&/, "");
+  if (trimmed.startsWith('"')) {
+    try { return JSON.parse(trimmed) as string; }
+    catch { throw new Error(`Invalid quoted bus name: ${raw}`); }
   }
-  return trimmed.replace(/^"|"$/g, "");
+  return trimmed;
+}
+
+// Accept legacy compact fixtures while never splitting inside a quoted name or Variant.
+function audioStatements(content: string): string[] {
+  return splitGodotStatements(content).flatMap((statement) => {
+    if (!statement.startsWith("bus/")) return [statement];
+    const parts: string[] = [];
+    let quoted = false;
+    let escaped = false;
+    let depth = 0;
+    let start = 0;
+    for (let index = 0; index < statement.length; index++) {
+      const char = statement[index];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (char === "\\") escaped = true;
+        else if (char === '"') quoted = false;
+        continue;
+      }
+      if (char === '"') quoted = true;
+      else if ("([{".includes(char)) depth++;
+      else if (")]}".includes(char)) depth--;
+      else if (depth === 0 && /\s/.test(char) && /^bus\/\d+\//.test(statement.slice(index + 1))) {
+        parts.push(statement.slice(start, index).trim());
+        start = index + 1;
+      }
+    }
+    parts.push(statement.slice(start).trim());
+    return parts;
+  });
 }
 
 function parseBool(raw: string, fallback: boolean): boolean {
@@ -964,7 +1053,7 @@ function formatNumber(value: number): string {
 }
 
 function escapeString(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return JSON.stringify(value).slice(1, -1);
 }
 
 function upsertProjectSectionSetting(

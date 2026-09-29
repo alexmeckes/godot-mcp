@@ -1,5 +1,5 @@
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import { resolveProjectPath } from "../utils/path-utils.js";
 // Color schema
@@ -245,33 +245,33 @@ function generateThemeFile(name, colors, fontSize, styleboxes) {
             content += `[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_${subResourceId}"]\n`;
             if (boxData.bg_color) {
                 const c = boxData.bg_color;
-                content += `bg_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a || 1})\n`;
+                content += `bg_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a ?? 1})\n`;
             }
             if (boxData.border_color) {
                 const c = boxData.border_color;
-                content += `border_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a || 1})\n`;
+                content += `border_color = Color(${c.r}, ${c.g}, ${c.b}, ${c.a ?? 1})\n`;
             }
-            if (boxData.border_width) {
+            if (boxData.border_width !== undefined) {
                 const w = boxData.border_width;
                 content += `border_width_left = ${w}\n`;
                 content += `border_width_top = ${w}\n`;
                 content += `border_width_right = ${w}\n`;
                 content += `border_width_bottom = ${w}\n`;
             }
-            if (boxData.corner_radius) {
+            if (boxData.corner_radius !== undefined) {
                 const r = boxData.corner_radius;
                 content += `corner_radius_top_left = ${r}\n`;
                 content += `corner_radius_top_right = ${r}\n`;
                 content += `corner_radius_bottom_right = ${r}\n`;
                 content += `corner_radius_bottom_left = ${r}\n`;
             }
-            if (boxData.content_margin_left)
+            if (boxData.content_margin_left !== undefined)
                 content += `content_margin_left = ${boxData.content_margin_left}\n`;
-            if (boxData.content_margin_right)
+            if (boxData.content_margin_right !== undefined)
                 content += `content_margin_right = ${boxData.content_margin_right}\n`;
-            if (boxData.content_margin_top)
+            if (boxData.content_margin_top !== undefined)
                 content += `content_margin_top = ${boxData.content_margin_top}\n`;
-            if (boxData.content_margin_bottom)
+            if (boxData.content_margin_bottom !== undefined)
                 content += `content_margin_bottom = ${boxData.content_margin_bottom}\n`;
             content += `\n`;
             styleboxIds[key] = subResourceId;
@@ -297,8 +297,8 @@ function generateThemeFile(name, colors, fontSize, styleboxes) {
     }
     // Colors
     if (colors.text) {
-        content += `Button/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a || 1})\n`;
-        content += `Label/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a || 1})\n`;
+        content += `Button/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a ?? 1})\n`;
+        content += `Label/colors/font_color = Color(${colors.text.r}, ${colors.text.g}, ${colors.text.b}, ${colors.text.a ?? 1})\n`;
     }
     // Font sizes
     content += `Button/font_sizes/font_size = ${fontSize}\n`;
@@ -308,32 +308,32 @@ function generateThemeFile(name, colors, fontSize, styleboxes) {
 // Generate StyleBoxFlat .tres file
 function generateStyleBoxFlat(bgColor, borderColor, borderWidth, cornerRadius, contentMargins, shadowColor, shadowSize) {
     let content = `[gd_resource type="StyleBoxFlat" format=3]\n\n[resource]\n`;
-    content += `bg_color = Color(${bgColor.r}, ${bgColor.g}, ${bgColor.b}, ${bgColor.a || 1})\n`;
+    content += `bg_color = Color(${bgColor.r}, ${bgColor.g}, ${bgColor.b}, ${bgColor.a ?? 1})\n`;
     if (borderColor) {
-        content += `border_color = Color(${borderColor.r}, ${borderColor.g}, ${borderColor.b}, ${borderColor.a || 1})\n`;
+        content += `border_color = Color(${borderColor.r}, ${borderColor.g}, ${borderColor.b}, ${borderColor.a ?? 1})\n`;
     }
-    if (borderWidth) {
+    if (borderWidth !== undefined) {
         content += `border_width_left = ${borderWidth}\n`;
         content += `border_width_top = ${borderWidth}\n`;
         content += `border_width_right = ${borderWidth}\n`;
         content += `border_width_bottom = ${borderWidth}\n`;
     }
-    if (cornerRadius) {
+    if (cornerRadius !== undefined) {
         content += `corner_radius_top_left = ${cornerRadius}\n`;
         content += `corner_radius_top_right = ${cornerRadius}\n`;
         content += `corner_radius_bottom_right = ${cornerRadius}\n`;
         content += `corner_radius_bottom_left = ${cornerRadius}\n`;
     }
-    if (contentMargins) {
+    if (contentMargins !== undefined) {
         content += `content_margin_left = ${contentMargins}\n`;
         content += `content_margin_top = ${contentMargins}\n`;
         content += `content_margin_right = ${contentMargins}\n`;
         content += `content_margin_bottom = ${contentMargins}\n`;
     }
     if (shadowColor) {
-        content += `shadow_color = Color(${shadowColor.r}, ${shadowColor.g}, ${shadowColor.b}, ${shadowColor.a || 1})\n`;
+        content += `shadow_color = Color(${shadowColor.r}, ${shadowColor.g}, ${shadowColor.b}, ${shadowColor.a ?? 1})\n`;
     }
-    if (shadowSize) {
+    if (shadowSize !== undefined) {
         content += `shadow_size = ${shadowSize}\n`;
     }
     return content;

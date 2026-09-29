@@ -5,7 +5,7 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import { TscnParser, SceneNode } from "../parsers/tscn-parser.js";
 import type { ToolHandler, ServerState } from "../index.js";
 import { resolveProjectPath } from "../utils/path-utils.js";
@@ -651,9 +651,9 @@ export function buildNavigationBakePlan(
 
   const missingRegionResources = regions
     .filter((region) => {
-      const has2DPoly = region.properties.navigation_polygon !== undefined;
-      const has3DMesh = region.properties.navigation_mesh !== undefined;
-      return !has2DPoly && !has3DMesh;
+      const has2DPoly = region.properties.navigation_polygon != null;
+      const has3DMesh = region.properties.navigation_mesh != null;
+      return region.dimension === "2d" ? !has2DPoly : !has3DMesh;
     })
     .map((region) => region.nodePath);
 
@@ -707,11 +707,13 @@ export function validateNavigationPathSetup(
     const layerMask = Number(agent.properties.navigation_layers ?? 1);
     const hasRegionOnLayer = regions.some((region) => {
       const regionMask = Number(region.properties.navigation_layers ?? 1);
-      return (layerMask & regionMask) !== 0;
+      return region.dimension === agent.dimension &&
+        region.properties.enabled !== false &&
+        (layerMask & regionMask) !== 0;
     });
     if (!hasRegionOnLayer) {
       errors.push(
-        `Agent '${agent.nodePath}' has no matching region by navigation_layers (${layerMask}).`
+        `Agent '${agent.nodePath}' has no matching region (enabled and same dimension) by navigation_layers (${layerMask}).`
       );
     }
   }

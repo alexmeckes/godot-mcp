@@ -3,7 +3,7 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import type { ToolHandler, ServerState } from "../index.js";
 import {

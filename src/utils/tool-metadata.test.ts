@@ -11,6 +11,9 @@ describe("tool metadata utils", () => {
     expect(isMutatingToolName("godot_input_apply_preset")).toBe(true);
     expect(isMutatingToolName("godot_navigation_configure_region")).toBe(true);
     expect(isMutatingToolName("godot_audio_configure_player")).toBe(true);
+    expect(isMutatingToolName("godot_animation_setup_scene")).toBe(true);
+    expect(isMutatingToolName("godot_animation_build_state_machine_plan")).toBe(true);
+    expect(isMutatingToolName("godot_animation_build_blend_space_plan")).toBe(true);
     expect(isMutatingToolName("godot_runtime_tap_action")).toBe(true);
     expect(isMutatingToolName("godot_runtime_capture_screenshot")).toBe(true);
     expect(isMutatingToolName("godot_runtime_status")).toBe(false);

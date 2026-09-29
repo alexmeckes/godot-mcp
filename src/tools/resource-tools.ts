@@ -3,7 +3,8 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
+import { TscnParser } from "../parsers/tscn-parser.js";
 import * as path from "path";
 import type { ToolHandler, ServerState } from "../index.js";
 import {
@@ -291,7 +292,7 @@ export function registerResourceTools(
         .array(
           z.object({
             name: z.string(),
-            baseCost: z.number(),
+            baseCost: z.number().positive(),
             minWave: z.number().default(1),
           })
         )
@@ -420,20 +421,7 @@ function serializeTres(
 }
 
 function serializeValue(value: unknown): string {
-  if (value === null) return "null";
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "number") return String(value);
-  if (typeof value === "string") return `"${value}"`;
-  if (Array.isArray(value)) {
-    return `[${value.map(serializeValue).join(", ")}]`;
-  }
-  if (typeof value === "object") {
-    const obj = value as Record<string, unknown>;
-    if (obj._type === "Vector2") return `Vector2(${obj.x}, ${obj.y})`;
-    if (obj._type === "Vector3") return `Vector3(${obj.x}, ${obj.y}, ${obj.z})`;
-    if (obj._type === "Color") return `Color(${obj.r}, ${obj.g}, ${obj.b}, ${obj.a})`;
-  }
-  return String(value);
+  return TscnParser.serializeValue(value, false, false);
 }
 
 // Simple RNG
@@ -807,6 +795,13 @@ function generateWaves(
     enemies: Record<string, number>;
   }> = [];
 
+  if (enemyTypes.some(enemy => !Number.isFinite(enemy.baseCost) || enemy.baseCost <= 0)) throw new Error("Enemy costs must be positive finite numbers");
+  const minimumCost = Math.min(...enemyTypes.map(enemy => enemy.baseCost));
+  let maximumSpawns = 0;
+  for (let w = 1; w <= waveCount; w++) {
+    maximumSpawns += Math.floor(startingDifficulty * 10 * Math.pow(difficultyScale, w - 1) / minimumCost);
+    if (!Number.isFinite(maximumSpawns) || maximumSpawns > 100000) throw new Error("Wave configuration exceeds the 100000 spawn work limit");
+  }
   for (let w = 1; w <= waveCount; w++) {
     const budget = Math.floor(
       startingDifficulty * 10 * Math.pow(difficultyScale, w - 1)

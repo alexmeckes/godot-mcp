@@ -2,7 +2,7 @@
  * Shader manipulation tools for Godot MCP
  */
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import { getProjectRelativePath, resolveProjectDirectory, resolveProjectPath, } from "../utils/path-utils.js";
 export function registerShaderTools(tools, state) {

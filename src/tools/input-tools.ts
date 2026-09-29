@@ -5,7 +5,8 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import { splitGodotStatements } from "../parsers/godot-text.js";
+import * as fs from "../utils/project-fs.js";
 import type { ToolHandler, ServerState } from "../index.js";
 import { resolveProjectPath } from "../utils/path-utils.js";
 
@@ -374,25 +375,49 @@ export function parseInputMapContent(content: string): {
 
 export function updateInputSection(content: string, actions: InputAction[]): string {
   const extracted = extractInputSection(content);
-  const sortedActions = [...actions].sort((a, b) => a.name.localeCompare(b.name));
-  const section = serializeInputSection(sortedActions);
-
-  const resultLines: string[] = [];
-
-  if (extracted.exists) {
-    if (extracted.before.trimEnd()) {
-      resultLines.push(extracted.before.trimEnd());
+  const remaining = new Map(actions.map((action) => [action.name, action]));
+  const lines = ["[input]"];
+  for (const statement of splitGodotStatements(extracted.body)) {
+    const match = statement.match(/^(.+?)\s*=\s*(\{[\s\S]*\})$/);
+    if (!match) { lines.push(statement); continue; }
+    const name = decodeActionName(match[1].trim());
+    const action = remaining.get(name);
+    if (!action) continue;
+    remaining.delete(name);
+    const previous = parseInputActionLiteral(name, match[2]);
+    if (previous.deadzone === action.deadzone &&
+        previous.events.map(serializeInputEvent).join(",") === action.events.map(serializeInputEvent).join(",")) {
+      lines.push(statement);
+      continue;
     }
-    resultLines.push(section);
-    if (extracted.after.trim()) {
-      resultLines.push(extracted.after.trimStart());
-    }
-  } else {
-    resultLines.push(content.trimEnd());
-    resultLines.push(section);
+    const fields = splitTopLevel(match[2].slice(1, -1), ",");
+    const updates = new Map([
+      ['"deadzone"', formatNumber(action.deadzone)],
+      ['"events"', `[${action.events.map(serializeInputEvent).join(", ")}]`],
+    ]);
+    const nextFields = fields.map((field) => {
+      const colon = findTopLevelSeparator(field, ":");
+      const key = field.slice(0, colon).trim();
+      if (colon < 0 || !updates.has(key)) return field;
+      const value = updates.get(key)!;
+      updates.delete(key);
+      return `${key}: ${value}`;
+    });
+    for (const [key, value] of updates) nextFields.push(`${key}: ${value}`);
+    lines.push(`${match[1].trim()}={\n${nextFields.join(",\n")}\n}`);
   }
+  for (const action of remaining.values()) {
+    lines.push(serializeInputSection([action]).replace(/^\[input\]\n*/, ""));
+  }
+  return `${[extracted.before.trimEnd(), lines.join("\n"), extracted.after.trimStart()].filter(Boolean).join("\n\n").trimEnd()}\n`;
+}
 
-  return `${resultLines.join("\n\n")}\n`;
+function decodeActionName(name: string): string {
+  return name.startsWith('"') ? JSON.parse(name) as string : name;
+}
+
+function encodeActionName(name: string): string {
+  return /^[a-zA-Z0-9_./-]+$/.test(name) ? name : JSON.stringify(name);
 }
 
 function extractInputSection(content: string): {
@@ -401,129 +426,77 @@ function extractInputSection(content: string): {
   body: string;
   after: string;
 } {
-  const lines = content.split("\n");
-  const inputHeader = lines.findIndex((line) => line.trim() === "[input]");
-
-  if (inputHeader === -1) {
-    return {
-      exists: false,
-      before: content,
-      body: "",
-      after: "",
-    };
-  }
-
-  let end = lines.length;
-  for (let i = inputHeader + 1; i < lines.length; i++) {
-    if (/^\[[^\]]+\]$/.test(lines[i].trim())) {
-      end = i;
-      break;
+  // A section-like line inside a multiline Variant/string is not a header.
+  let quoted = false;
+  let escaped = false;
+  let depth = 0;
+  let offset = 0;
+  let inputStart = -1;
+  let bodyStart = -1;
+  for (const line of content.split(/(?<=\n)/)) {
+    const header = !quoted && depth === 0 ? line.trim().match(/^\[([^\]]+)\]\s*(?:;.*)?$/) : null;
+    if (header) {
+      if (inputStart >= 0) return { exists: true, before: content.slice(0, inputStart), body: content.slice(bodyStart, offset), after: content.slice(offset) };
+      if (header[1] === "input") { inputStart = offset; bodyStart = offset + line.length; }
     }
+    for (const char of line) {
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (char === "\\") escaped = true;
+        else if (char === '"') quoted = false;
+      } else if (char === ";") break;
+      else if (char === '"') quoted = true;
+      else if ("([{".includes(char)) depth++;
+      else if (")]}".includes(char)) depth--;
+    }
+    offset += line.length;
   }
-
-  return {
-    exists: true,
-    before: lines.slice(0, inputHeader).join("\n"),
-    body: lines.slice(inputHeader + 1, end).join("\n"),
-    after: lines.slice(end).join("\n"),
-  };
+  if (inputStart < 0) return { exists: false, before: content, body: "", after: "" };
+  return { exists: true, before: content.slice(0, inputStart), body: content.slice(bodyStart), after: "" };
 }
 
 function parseInputActions(body: string): InputAction[] {
   const actions: InputAction[] = [];
-  const lines = body.split("\n");
-
-  for (let index = 0; index < lines.length; index++) {
-    const rawLine = lines[index];
-    const trimmed = rawLine.trim();
-
-    if (!trimmed || trimmed.startsWith(";") || trimmed.startsWith("#")) {
-      continue;
-    }
-
-    const equalsIndex = rawLine.indexOf("=");
-    if (equalsIndex === -1) {
-      continue;
-    }
-
-    const name = rawLine.slice(0, equalsIndex).trim();
-    if (!name) {
-      continue;
-    }
-
-    let literal = rawLine.slice(equalsIndex + 1).trim();
-    if (!literal.startsWith("{")) {
-      continue;
-    }
-
-    let depth = countBraces(literal);
-    while (depth > 0 && index + 1 < lines.length) {
-      index += 1;
-      literal += `\n${lines[index].trim()}`;
-      depth += countBraces(lines[index]);
-    }
-
-    actions.push(parseInputActionLiteral(name, literal));
+  for (const statement of splitGodotStatements(body)) {
+    const match = statement.match(/^(.+?)\s*=\s*(\{[\s\S]*\})$/);
+    if (match) actions.push(parseInputActionLiteral(decodeActionName(match[1].trim()), match[2]));
   }
-
   return actions.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function parseInputActionLiteral(name: string, literal: string): InputAction {
-  const deadzoneMatch = literal.match(
-    /"deadzone"\s*:\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)/
-  );
-  const deadzone = deadzoneMatch ? parseFloat(deadzoneMatch[1]) : 0.5;
-
-  const eventsLiteral = extractNamedArrayLiteral(literal, "events");
-  const events = eventsLiteral
-    ? splitTopLevel(eventsLiteral, ",")
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0)
-        .map(parseInputEvent)
-    : [];
-
+  const fields = new Map<string, string>();
+  for (const field of splitTopLevel(literal.slice(1, -1), ",")) {
+    const colon = findTopLevelSeparator(field, ":");
+    if (colon < 0) throw new Error(`Invalid InputMap action dictionary: ${name}`);
+    const rawKey = field.slice(0, colon).trim().replace(/^&/, "");
+    const key = rawKey.startsWith('"') ? JSON.parse(rawKey) as string : rawKey;
+    fields.set(key, field.slice(colon + 1).trim());
+  }
+  const deadzone = fields.has("deadzone") ? Number(fields.get("deadzone")) : 0.5;
+  let eventsValue = fields.get("events") ?? "[]";
+  // Godot may save a typed array; preserve the original event objects when appending.
+  const typed = eventsValue.match(/^Array\[[^\]]+\]\(\s*([\s\S]*)\s*\)$/);
+  if (typed) eventsValue = typed[1].trim();
+  if (!eventsValue.startsWith("[") || !eventsValue.endsWith("]")) {
+    throw new Error(`Unsupported events value for InputMap action '${name}'; refusing a lossy edit`);
+  }
   return {
     name,
     deadzone: Number.isFinite(deadzone) ? deadzone : 0.5,
-    events,
+    events: splitTopLevel(eventsValue.slice(1, -1), ",").map(parseInputEvent),
   };
 }
 
-function extractNamedArrayLiteral(source: string, name: string): string | null {
-  const key = `"${name}"`;
-  const start = source.indexOf(key);
-  if (start === -1) return null;
-
-  const arrayStart = source.indexOf("[", start + key.length);
-  if (arrayStart === -1) return null;
-
-  let depth = 0;
-  let inString = false;
-
-  for (let index = arrayStart; index < source.length; index++) {
-    const char = source[index];
-    const prev = source[index - 1];
-
-    if (char === '"' && prev !== "\\") {
-      inString = !inString;
-    }
-
-    if (!inString) {
-      if (char === "[") depth += 1;
-      if (char === "]") {
-        depth -= 1;
-        if (depth === 0) {
-          return source.slice(arrayStart + 1, index);
-        }
-      }
-    }
-  }
-
-  return null;
-}
+const originalEvents = new WeakMap<InputEvent, string>();
 
 function parseInputEvent(rawEvent: string): InputEvent {
+  const event = parseStructuredInputEvent(rawEvent);
+  originalEvents.set(event, rawEvent.trim());
+  return event;
+}
+
+function parseStructuredInputEvent(rawEvent: string): InputEvent {
   const trimmed = rawEvent.trim();
   const objectMatch = trimmed.match(/^Object\(([^,\s)]+)\s*,(.*)\)$/);
   if (!objectMatch) {
@@ -651,7 +624,7 @@ function serializeInputSection(actions: InputAction[]): string {
   const lines: string[] = ["[input]", ""];
 
   for (const action of actions) {
-    lines.push(`${action.name}={`);
+    lines.push(`${encodeActionName(action.name)}={`);
     lines.push(`"deadzone": ${formatNumber(action.deadzone)},`);
     lines.push(`"events": [${action.events.map(serializeInputEvent).join(", ")}]`);
     lines.push("}");
@@ -661,6 +634,8 @@ function serializeInputSection(actions: InputAction[]): string {
 }
 
 function serializeInputEvent(event: InputEvent): string {
+  const original = originalEvents.get(event);
+  if (original !== undefined) return original;
   if (event.type === "raw") {
     return event.raw;
   }
@@ -688,7 +663,10 @@ function cloneAction(action: InputAction): InputAction {
       if (event.type === "raw") {
         return { type: "raw", raw: event.raw };
       }
-      return { ...event };
+      const copy = { ...event };
+      const raw = originalEvents.get(event);
+      if (raw !== undefined) originalEvents.set(copy, raw);
+      return copy;
     }),
   };
 }
@@ -704,9 +682,8 @@ function splitTopLevel(input: string, separator: string): string[] {
 
   for (let index = 0; index < input.length; index++) {
     const char = input[index];
-    const prev = input[index - 1];
 
-    if (char === '"' && prev !== "\\") {
+    if (char === '"' && !isEscaped(input, index)) {
       inString = !inString;
     }
 
@@ -748,9 +725,8 @@ function findTopLevelSeparator(input: string, separator: string): number {
 
   for (let index = 0; index < input.length; index++) {
     const char = input[index];
-    const prev = input[index - 1];
 
-    if (char === '"' && prev !== "\\") {
+    if (char === '"' && !isEscaped(input, index)) {
       inString = !inString;
     }
 
@@ -776,26 +752,6 @@ function findTopLevelSeparator(input: string, separator: string): number {
   return -1;
 }
 
-function countBraces(input: string): number {
-  let depth = 0;
-  let inString = false;
-
-  for (let index = 0; index < input.length; index++) {
-    const char = input[index];
-    const prev = input[index - 1];
-
-    if (char === '"' && prev !== "\\") {
-      inString = !inString;
-    }
-
-    if (!inString) {
-      if (char === "{") depth += 1;
-      if (char === "}") depth -= 1;
-    }
-  }
-
-  return depth;
-}
 
 function toInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
@@ -879,4 +835,10 @@ function keyAction(name: string, keys: number[], deadzone = 0.5): InputAction {
       meta: false,
     })),
   };
+}
+
+function isEscaped(input: string, index: number): boolean {
+  let slashes = 0;
+  while (index > 0 && input[--index] === "\\") slashes++;
+  return slashes % 2 === 1;
 }

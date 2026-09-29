@@ -154,3 +154,68 @@ tracks/1/keys = {"times": PackedFloat32Array(0), "transitions": PackedFloat32Arr
     expect(tools.has("godot_animation_build_blend_space_plan")).toBe(true);
   });
 });
+
+describe("animation preservation regressions", () => {
+ const source = `[gd_resource type="Animation" format=3 uid="uid://test"]
+[resource]
+resource_name = "Walk"
+metadata/custom = {"hello": 42}
+tracks/0/type = "value"
+tracks/0/imported = true
+tracks/0/enabled = false
+tracks/0/path = NodePath(".:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = false
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 1),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [Vector2(0, 0), Vector2(0.0000001, 2)]
+}`;
+ it("reads actual multiline keys and preserves unrelated fields during an edit", () => {
+  const clip=parseAnimationClipContent(source);
+  expect(clip.tracks[0].keyframes).toHaveLength(2);
+  clip.tracks[0].keyframes.splice(1,0,{time:0.5,value:{_type:"Vector2",x:1,y:1},transition:1});
+  const result=serializeAnimationClipContent(clip);
+  expect(result).toContain('uid="uid://test"');
+  expect(result).toContain('metadata/custom = {"hello": 42}');
+  expect(result).toContain('tracks/0/enabled = false');
+  expect(result).toContain('tracks/0/imported = true');
+  expect(parseAnimationClipContent(result).tracks[0].keyframes).toHaveLength(3);
+  expect(parseAnimationClipContent(result).tracks[0].keyframes[2].value).toMatchObject({x:0.0000001});
+ });
+ it("leaves nested Animation subresource tracks untouched when editing the root", () => {
+  const nested = `[sub_resource type="Animation" id="Nested"]
+length = 5
+tracks/0/type = "value"
+tracks/0/path = NodePath(".:visible")
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 5),
+"transitions": PackedFloat32Array(1, 1),
+"update": 1,
+"values": [false, true]
+}
+tracks/1/type = "method"
+tracks/1/path = NodePath(".")
+tracks/1/keys = {"times": PackedFloat32Array(), "values": []}`;
+  const document = source.replace("[resource]", nested + "\n[resource]\nmetadata/nested = SubResource(\"Nested\")");
+  const clip = parseAnimationClipContent(document);
+  expect(clip.tracks).toHaveLength(1);
+  clip.tracks[0].keyframes.splice(1, 0, { time: 0.5, value: {_type:"Vector2", x:1, y:1}, transition:1 });
+  const result = serializeAnimationClipContent(clip);
+  expect(result).toContain(nested + "\n[resource]");
+  expect(result).toContain('metadata/nested = SubResource("Nested")');
+  expect(parseAnimationClipContent(result).tracks[0].keyframes).toHaveLength(3);
+ });
+ it("preserves unsupported value literals and real strings that resemble constructors", () => {
+  const clip=parseAnimationClipContent(source.replace('Vector2(0, 0), Vector2(0.0000001, 2)','PackedInt32Array(1, 2), "Vector2(1, 2)"'));
+  clip.tracks[0].keyframes.push({time:0.5,value:true,transition:1});
+  const result=serializeAnimationClipContent(clip);
+  expect(result).toContain('PackedInt32Array(1, 2), "Vector2(1, 2)", true');
+ });
+ it("rejects unsupported track types and malformed keys before editing", () => {
+  expect(()=>parseAnimationClipContent(source.replace('type = "value"','type = "method"'))).toThrow(/Unsupported/);
+  expect(()=>parseAnimationClipContent(source.replace('"times": PackedFloat32Array(0, 1)','"times": PackedFloat32Array(0)'))).toThrow(/inconsistent/);
+  expect(()=>parseAnimationClipContent(source.slice(0,-1))).toThrow(/Incomplete/);
+ });
+});

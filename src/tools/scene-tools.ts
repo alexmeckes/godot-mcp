@@ -3,7 +3,7 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import { TscnParser, ParsedScene, SceneNode } from "../parsers/tscn-parser.js";
 import type { ToolHandler, ServerState } from "../index.js";
@@ -23,6 +23,8 @@ export function registerSceneTools(
   tools: Map<string, ToolHandler>,
   state: ServerState
 ): void {
+  const attributes = z.record(z.string(), z.string()).optional();
+  const literals = z.record(z.string(), z.object({ json: z.string(), text: z.string() })).optional();
   // Read and parse a scene file
   tools.set("godot_read_scene", {
     description:
@@ -64,6 +66,7 @@ export function registerSceneTools(
               type: z.enum(["gd_scene", "gd_resource"]).default("gd_scene"),
               format: z.number().default(3),
               uid: z.string().optional(),
+              attributes,
             })
             .optional(),
           externalResources: z
@@ -73,6 +76,7 @@ export function registerSceneTools(
                 path: z.string(),
                 id: z.string(),
                 uid: z.string().optional(),
+                attributes,
               })
             )
             .optional(),
@@ -82,6 +86,8 @@ export function registerSceneTools(
                 type: z.string(),
                 id: z.string(),
                 properties: z.record(z.string(), z.unknown()).optional(),
+                attributes,
+                literals,
               })
             )
             .optional(),
@@ -91,8 +97,13 @@ export function registerSceneTools(
               type: z.string().optional(),
               parent: z.string().optional(),
               instance: z.string().optional(),
+              instancePlaceholder: z.string().optional(),
+              owner: z.string().optional(),
+              index: z.number().int().optional(),
               groups: z.array(z.string()).optional(),
               properties: z.record(z.string(), z.unknown()).optional(),
+              attributes,
+              literals,
             })
           ),
           connections: z
@@ -103,9 +114,12 @@ export function registerSceneTools(
                 to: z.string(),
                 method: z.string(),
                 flags: z.number().optional(),
+                binds: z.array(z.unknown()).optional(),
+                attributes,
               })
             )
             .optional(),
+          extraSections: z.array(z.string()).optional(),
         })
         .describe("The scene structure to write"),
     }),
@@ -122,6 +136,7 @@ export function registerSceneTools(
           type: scene.header?.type || "gd_scene",
           format: scene.header?.format || 3,
           uid: scene.header?.uid,
+          attributes: scene.header?.attributes,
           loadSteps:
             (scene.externalResources?.length || 0) +
             (scene.subResources?.length || 0) +
@@ -137,6 +152,7 @@ export function registerSceneTools(
           properties: n.properties || {},
         })),
         connections: scene.connections || [],
+        extraSections: scene.extraSections || [],
       };
 
       const content = TscnParser.serialize(completeScene);

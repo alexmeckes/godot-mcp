@@ -10,6 +10,7 @@ const MUTATING_TOOL_KEYWORDS = [
   "_init_",
   "_update_",
   "_configure_",
+  "_setup_",
   "_run_",
   "_stop_",
   "_open_",
@@ -23,7 +24,9 @@ export function isMutatingToolName(toolName: string): boolean {
     (toolName.startsWith("godot_runtime_") && toolName !== "godot_runtime_status") ||
     MUTATING_TOOL_KEYWORDS.some((keyword) => toolName.includes(keyword)) ||
     toolName === "godot_connect" ||
-    toolName === "godot_disconnect"
+    toolName === "godot_disconnect" ||
+    toolName === "godot_animation_build_state_machine_plan" ||
+    toolName === "godot_animation_build_blend_space_plan"
   );
 }
 

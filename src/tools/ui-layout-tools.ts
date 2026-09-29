@@ -1,8 +1,8 @@
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import type { ToolHandler, ServerState } from "../index.js";
-import { resolveProjectPath } from "../utils/path-utils.js";
+import { getProjectRelativePath, resolveProjectPath } from "../utils/path-utils.js";
 
 // Anchor presets matching Godot's built-in presets
 const ANCHOR_PRESETS = {
@@ -23,6 +23,10 @@ const ANCHOR_PRESETS = {
   hcenter_wide: { preset: 14, anchor_left: 0.5, anchor_top: 0, anchor_right: 0.5, anchor_bottom: 1 },
   full_rect: { preset: 15, anchor_left: 0, anchor_top: 0, anchor_right: 1, anchor_bottom: 1 },
 };
+
+function toResourcePath(input: string | undefined, projectPath: string | null): string | undefined {
+  return input === undefined ? undefined : `res://${getProjectRelativePath(resolveProjectPath(input, projectPath), projectPath).replace(/\\/g, "/")}`;
+}
 
 export function registerUILayoutTools(
   tools: Map<string, ToolHandler>,
@@ -175,7 +179,7 @@ export function registerUILayoutTools(
         };
       };
 
-      const content = generateLayoutScene(layout_type, theme_path, options || {});
+      const content = generateLayoutScene(layout_type, toResourcePath(theme_path, state.projectPath), options || {});
 
       const outputPath = resolveProjectPath(scenePath, state.projectPath);
 
@@ -280,7 +284,7 @@ export function registerUILayoutTools(
         container_type,
         anchor_preset || "full_rect",
         properties || {},
-        theme_path
+        toResourcePath(theme_path, state.projectPath)
       );
 
       const outputPath = resolveProjectPath(scenePath, state.projectPath);
@@ -363,7 +367,7 @@ function generateLayoutScene(
 
   if (themePath) {
     content = `[gd_scene load_steps=2 format=3]\n\n`;
-    content += `[ext_resource type="Theme" path="${themePath}" id="theme_1"]\n\n`;
+    content += `[ext_resource type="Theme" path=${JSON.stringify(themePath)} id="theme_1"]\n\n`;
   }
 
   // Root control
@@ -543,7 +547,7 @@ function generateContainerScene(
 
   if (themePath) {
     content = `[gd_scene load_steps=2 format=3]\n\n`;
-    content += `[ext_resource type="Theme" path="${themePath}" id="theme_1"]\n\n`;
+    content += `[ext_resource type="Theme" path=${JSON.stringify(themePath)} id="theme_1"]\n\n`;
   }
 
   const anchor = ANCHOR_PRESETS[anchorPreset as keyof typeof ANCHOR_PRESETS] || ANCHOR_PRESETS.full_rect;

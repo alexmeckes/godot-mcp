@@ -3,7 +3,7 @@
  */
 
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import * as path from "path";
 import type { ToolHandler, ServerState } from "../index.js";
 import {
@@ -115,8 +115,8 @@ export function registerScriptTools(
         ),
       extends: z
         .string()
-        .default("Node")
-        .describe("Base class to extend (e.g., CharacterBody2D, Node2D, Control)"),
+        .optional()
+        .describe("Base class to extend; defaults to Node2D for movement descriptions, otherwise Node"),
       className: z
         .string()
         .optional()
@@ -131,13 +131,14 @@ export function registerScriptTools(
     handler: async (args) => {
       const { description, extends: baseClass, className, features } = args as {
         description: string;
-        extends: string;
+        extends?: string;
         className?: string;
         features?: string[];
       };
 
       // Generate script based on common patterns
-      const script = generateScript(description, baseClass, className, features);
+      const inferredBase = /movement|player|wasd/i.test(description) ? "Node2D" : "Node";
+      const script = generateScript(description, baseClass ?? inferredBase, className, features);
 
       return {
         generatedScript: script,
@@ -198,7 +199,7 @@ export function registerScriptTools(
   // Validate GDScript syntax
   tools.set("godot_validate_script", {
     description:
-      "Validate a GDScript file for common syntax issues and best practices.",
+      "Run heuristic lint checks for common GDScript issues and best practices. This does not compile or fully validate GDScript syntax.",
     inputSchema: z.object({
       path: z.string().optional().describe("Path to the script file"),
       content: z.string().optional().describe("Script content to validate directly"),
@@ -223,6 +224,8 @@ export function registerScriptTools(
 
       return {
         valid: issues.filter((i) => i.severity === "error").length === 0,
+        validationLevel: "heuristic",
+        syntaxChecked: false,
         path: scriptPath,
         issues,
         summary: {
@@ -526,8 +529,9 @@ function generateScript(
   lines.push("");
 
   // Determine what to generate based on description and base class
-  const isCharacterBody = baseClass.includes("CharacterBody");
-  const isControl = baseClass === "Control" || baseClass.endsWith("Container");
+  const isCharacterBody = baseClass === "CharacterBody2D" || baseClass === "CharacterBody3D";
+  const isPosition2D = new Set(["Node2D", "Sprite2D", "AnimatedSprite2D", "Area2D", "Camera2D", "RigidBody2D", "StaticBody2D", "Control", "Button", "Label", "Panel", "VBoxContainer", "HBoxContainer", "GridContainer", "MarginContainer", "PanelContainer", "CenterContainer"]).has(baseClass);
+  const isPosition3D = new Set(["Node3D", "MeshInstance3D", "Sprite3D", "Area3D", "Camera3D", "RigidBody3D", "StaticBody3D"]).has(baseClass);
   const hasMovement =
     description.toLowerCase().includes("movement") ||
     description.toLowerCase().includes("player") ||
@@ -536,6 +540,10 @@ function generateScript(
     description.toLowerCase().includes("health") ||
     description.toLowerCase().includes("damage");
   const hasJump = description.toLowerCase().includes("jump");
+
+  if (hasMovement && !isCharacterBody && !isPosition2D && !isPosition3D) {
+    throw new Error(`Movement requires a supported base class such as Node2D, Node3D, or CharacterBody2D (received ${baseClass})`);
+  }
 
   // Signals
   if (featureSet.has("signals") || hasHealth) {
@@ -567,7 +575,7 @@ function generateScript(
   }
 
   if (isCharacterBody && hasMovement) {
-    lines.push("var _gravity: float = ProjectSettings.get_setting(\"physics/2d/default_gravity\")");
+    lines.push(`var _gravity: float = ProjectSettings.get_setting("physics/${baseClass.includes("2D") ? "2d" : "3d"}/default_gravity")`);
     lines.push("");
   }
 
@@ -587,7 +595,9 @@ function generateScript(
     lines.push("func _process(delta: float) -> void:");
     if (hasMovement && !isCharacterBody) {
       lines.push("\tvar direction := Input.get_vector(\"ui_left\", \"ui_right\", \"ui_up\", \"ui_down\")");
-      lines.push("\tposition += direction * speed * delta");
+      lines.push(isPosition3D
+        ? "\tposition += Vector3(direction.x, 0.0, direction.y) * speed * delta"
+        : "\tposition += direction * speed * delta");
     } else {
       lines.push("\tpass");
     }
@@ -615,6 +625,12 @@ function generateScript(
       lines.push("\t\tvelocity.x = move_toward(velocity.x, 0, speed)");
     } else {
       // 3D movement
+      lines.push("\tif not is_on_floor():");
+      lines.push("\t\tvelocity.y -= _gravity * delta");
+      if (hasJump) {
+        lines.push('\tif Input.is_action_just_pressed("ui_accept") and is_on_floor():');
+        lines.push("\t\tvelocity.y = jump_force");
+      }
       lines.push('\tvar input_dir := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")');
       lines.push("\tvar direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()");
       lines.push("\tif direction:");

@@ -1,14 +1,29 @@
+import * as fs from "node:fs";
 import * as path from "path";
 
 function getProjectRoot(projectPath: string | null): string {
   return path.resolve(projectPath || process.cwd());
 }
 
+// Resolve symlinks in the deepest existing ancestor, including for new files.
+function canonicalPath(target: string): string {
+  try { return fs.realpathSync.native(target); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    // A dangling symlink must not be mistaken for an absent output component.
+    try { if (fs.lstatSync(target).isSymbolicLink()) throw new Error(`Dangling symlink: ${target}`); }
+    catch (inner) { if ((inner as NodeJS.ErrnoException).code !== "ENOENT") throw inner; }
+    const parent = path.dirname(target);
+    if (parent === target) throw error;
+    return path.join(canonicalPath(parent), path.basename(target));
+  }
+}
+
 function isWithinRoot(rootPath: string, targetPath: string): boolean {
   const relativePath = path.relative(rootPath, targetPath);
   return (
     relativePath === "" ||
-    (!relativePath.startsWith("..") && !path.isAbsolute(relativePath))
+    (relativePath !== ".." && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath))
   );
 }
 
@@ -32,6 +47,10 @@ export function resolveProjectPath(
 
   if (!isWithinRoot(rootPath, resolvedPath)) {
     throw new Error(`Path escapes project root: ${inputPath}`);
+  }
+
+  if (!isWithinRoot(canonicalPath(rootPath), canonicalPath(resolvedPath))) {
+    throw new Error(`Path escapes project root through symlink: ${inputPath}`);
   }
 
   return resolvedPath;

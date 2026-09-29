@@ -137,6 +137,18 @@ The Godot AI Bridge WebSocket is intentionally process-scoped. Consequently,
 `godot_connect` persists across otherwise stateless MCP HTTP requests, which is
 necessary for the live editor tools to remain useful.
 
+File operations from this server are queued, including requests from different
+HTTP clients. Writes use atomic replacement and reject observed changes made
+since a file was read. Paths are checked against the real project root, including
+symlink targets. This coordinates one server process; it is not a cross-process
+lock or a multi-file transaction.
+
+Scene edits preserve existing Godot literals, multiline values, and supported
+extra sections. Unsupported animation tracks and ambiguous rename references
+are rejected before writing. `godot_init_project` creates a project at its explicit
+`projectPath` and refuses conflicting files by default; `overwrite: true` explicitly
+allows replacing generated files in an existing project.
+
 ---
 
 ## Coverage Roadmap
@@ -350,6 +362,31 @@ The AI Bridge plugin runs a WebSocket server inside the Godot editor that allows
 3. **Verify it's running**:
    - You should see `[AI Bridge] Server started on port 6550` in the Output panel
 
+### Pairing and upgrades
+
+Update the server and the project addon together, then restart or re-enable the
+plugin. Each activation creates a fresh private pairing file at
+`.godot/godot-ai-bridge.json`. Start the MCP server with `--project` pointing to
+that same project; `godot_connect` loads the credential automatically. POSIX
+credentials must belong to the current user with mode `0600`. On Windows, access
+uses the project directory's inherited ACLs. Keep the pairing file private and
+out of version control.
+
+The bridge requires the secret WebSocket subprotocol before accepting any RPC.
+Unpaired clients cannot invoke editor operations, regardless of their Origin.
+Godot's WebSocket API does not expose incoming Origin headers, so pairing is the
+access control. Paired clients have full editor capabilities, including GDScript
+execution. Old unpaired clients are no longer compatible. Connections are limited
+to loopback; a local tunnel can use the optional explicit `token` argument.
+
+Runtime prints, warnings, and errors are read from the active project's
+`debug/file_logging/log_path` while a debug session runs. Enable
+`debug/file_logging/enable_logging` to use this capture. Responses label these
+entries `source: "log_file"` and include `capture` availability/status metadata;
+disabled or unavailable logging is reported explicitly. These are log entries,
+not structured engine stack traces. Incremental reads advance past completed
+lines only.
+
 ### Plugin Structure
 
 ```
@@ -365,9 +402,9 @@ addons/godot_ai_bridge/
 
 The plugin uses Godot's `EditorPlugin` and `EditorDebuggerPlugin` APIs to:
 
-1. **WebSocket Server** (`ws_server.gd`): Listens on port 6550 for connections
+1. **WebSocket Server** (`ws_server.gd`): Listens on loopback port 6550 and requires pairing before dispatch
 2. **Message Handler** (`message_handler.gd`): Processes JSON-RPC requests
-3. **Debugger Plugin**: Captures runtime output, errors, and warnings from the running game
+3. **Debugger Plugin**: Tracks runtime sessions and automation replies; standard output/errors are ingested from the configured runtime log
 4. **Runtime Harness** (`runtime_bridge.gd`): Receives debugger messages inside the running game for input automation and screenshot capture
 
 ### JSON-RPC Methods
@@ -497,7 +534,7 @@ Once configured, you can ask your AI assistant:
 ## Requirements
 
 - **Node.js 20+**
-- **Godot 4.x** (4.2+ recommended for live editor features)
+- **Godot 4.x** (the regression matrix covers 4.3 and 4.7)
 
 ## License
 

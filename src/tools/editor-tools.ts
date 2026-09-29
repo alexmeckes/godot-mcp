@@ -6,14 +6,18 @@
 import { z } from "zod";
 import WebSocket from "ws";
 import * as path from "path";
+import { readFile, lstat } from "node:fs/promises";
 import type { ToolHandler, ServerState } from "../index.js";
 
 // WebSocket connection state
 let wsConnection: WebSocket | null = null;
 let messageId = 0;
+let connectionState: ServerState | null = null;
+let connectingPromise: Promise<{ success: boolean; message: string; info?: unknown }> | null = null;
+let connectionGeneration = 0;
 const pendingRequests = new Map<
   number,
-  { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  { socket: WebSocket; resolve: (value: unknown) => void; reject: (error: Error) => void }
 >();
 
 export function registerEditorTools(
@@ -29,18 +33,20 @@ export function registerEditorTools(
         .number()
         .optional()
         .describe("Port the Godot AI Bridge is running on (default: 6550)"),
+      token: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("Pairing token for explicit connections; normally read from the project .godot directory"),
       host: z
         .string()
         .optional()
         .describe("Host address (default: localhost)"),
     }),
     handler: async (args) => {
-      const { port = state.editorPort, host = "127.0.0.1" } = args as {
+      const { port = state.editorPort, host = "127.0.0.1", token } = args as {
+        token?: string;
         port?: number;
         host?: string;
       };
 
-      if (wsConnection && wsConnection.readyState === WebSocket.OPEN) {
+      if (wsConnection && wsConnection.readyState === WebSocket.OPEN && state.editorConnected) {
         return {
           success: true,
           message: "Already connected to Godot editor",
@@ -49,7 +55,7 @@ export function registerEditorTools(
       }
 
       try {
-        const result = await connectToGodot(host, port, state);
+        const result = await connectToGodot(host, port, state, token);
         return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -67,11 +73,8 @@ export function registerEditorTools(
     description: "Disconnect from the Godot editor.",
     inputSchema: z.object({}),
     handler: async () => {
-      if (wsConnection) {
-        wsConnection.close();
-        wsConnection = null;
-        state.editorConnected = false;
-      }
+      await disposeEditorConnection();
+      state.editorConnected = false;
 
       return {
         success: true,
@@ -86,7 +89,7 @@ export function registerEditorTools(
     inputSchema: z.object({}),
     handler: async () => {
       const connected =
-        wsConnection !== null && wsConnection.readyState === WebSocket.OPEN;
+        wsConnection !== null && wsConnection.readyState === WebSocket.OPEN && state.editorConnected;
 
       return {
         connected,
@@ -346,7 +349,7 @@ export function registerEditorTools(
         .optional()
         .describe("Filter output by severity level (default: all)"),
       source: z
-        .enum(["all", "runtime", "debugger", "bridge", "editor"])
+        .enum(["all", "runtime", "debugger", "bridge", "editor", "log_file"])
         .optional()
         .describe("Filter by output source (default: all)"),
       query: z
@@ -374,7 +377,7 @@ export function registerEditorTools(
       } = args as {
         lines?: number;
         level?: "all" | "error" | "warning" | "info" | "debug";
-        source?: "all" | "runtime" | "debugger" | "bridge" | "editor";
+        source?: "all" | "runtime" | "debugger" | "bridge" | "editor" | "log_file";
         query?: string;
         includeMetadata?: boolean;
         clear?: boolean;
@@ -505,22 +508,21 @@ export function registerEditorTools(
         .number()
         .int()
         .nonnegative()
+        .max(3600)
         .optional()
-        .describe("Number of process frames to wait"),
+        .describe("Number of process frames to wait (maximum 3600)"),
       seconds: z
         .number()
         .nonnegative()
+        .max(3600)
         .optional()
-        .describe("Wall-clock seconds to wait in the running game"),
+        .describe("Wall-clock seconds to wait in the running game (maximum 3600)"),
     }),
     handler: async (args) => {
       ensureConnected();
       const { frames, seconds } = args as { frames?: number; seconds?: number };
 
-      const result = await sendRequest("runtime.wait", {
-        frames,
-        seconds,
-      });
+      const result = await sendRequest("runtime.wait", { frames, seconds }, runtimeTimeout({ frames, seconds }));
       return result;
     },
   });
@@ -574,9 +576,10 @@ export function registerEditorTools(
         .number()
         .int()
         .positive()
+        .max(3600)
         .optional()
         .default(1)
-        .describe("How many frames to hold the action before release"),
+        .describe("How many frames to hold the action before release (maximum 3600)"),
       strength: z
         .number()
         .optional()
@@ -591,11 +594,7 @@ export function registerEditorTools(
         strength?: number;
       };
 
-      const result = await sendRequest("runtime.tap_action", {
-        action,
-        frames,
-        strength,
-      });
+      const result = await sendRequest("runtime.tap_action", { action, frames, strength }, runtimeTimeout({ frames }));
       return result;
     },
   });
@@ -634,9 +633,10 @@ export function registerEditorTools(
           .number()
           .int()
           .positive()
+          .max(3600)
           .optional()
           .default(1)
-          .describe("How many frames to hold the button before release"),
+          .describe("How many frames to hold the button before release (maximum 3600)"),
       })
       .refine(
         (value) =>
@@ -653,12 +653,7 @@ export function registerEditorTools(
         holdFrames?: number;
       };
 
-      const result = await sendRequest("runtime.click", {
-        x,
-        y,
-        button,
-        holdFrames,
-      });
+      const result = await sendRequest("runtime.click", { x, y, button, holdFrames }, runtimeTimeout({ frames: holdFrames }));
       return result;
     },
   });
@@ -709,90 +704,110 @@ function ensureConnected(): void {
   }
 }
 
-async function connectToGodot(
-  host: string,
-  port: number,
-  state: ServerState
-): Promise<{ success: boolean; message: string; info?: unknown }> {
-  return new Promise((resolve, reject) => {
-    const url = `ws://${host}:${port}`;
-
-    try {
-      wsConnection = new WebSocket(url);
-
-      const timeout = setTimeout(() => {
-        if (wsConnection) {
-          wsConnection.close();
-          wsConnection = null;
-        }
-        reject(new Error(`Connection timeout to ${url}`));
-      }, 5000);
-
-      wsConnection.on("open", async () => {
-        clearTimeout(timeout);
-        state.editorConnected = true;
-        state.editorPort = port;
-
-        // Send initialization message
-        try {
-          const info = await sendRequest("initialize", {
-            client: "godot-mcp",
-            version: "0.1.0",
-            capabilities: ["scene_tree", "execute", "subscribe"],
-          });
-
-          resolve({
-            success: true,
-            message: `Connected to Godot editor at ${url}`,
-            info,
-          });
-        } catch (error) {
-          resolve({
-            success: true,
-            message: `Connected to Godot editor at ${url} (init info unavailable)`,
-          });
-        }
-      });
-
-      wsConnection.on("message", (data) => {
-        try {
-          const message = JSON.parse(data.toString());
-
-          if (message.id !== undefined && pendingRequests.has(message.id)) {
-            const { resolve, reject } = pendingRequests.get(message.id)!;
-            pendingRequests.delete(message.id);
-
-            if (message.error) {
-              reject(new Error(message.error.message || "Unknown error"));
-            } else {
-              resolve(message.result);
-            }
-          }
-        } catch (error) {
-          console.error("Failed to parse message:", error);
-        }
-      });
-
-      wsConnection.on("close", () => {
-        state.editorConnected = false;
-        wsConnection = null;
-
-        // Reject all pending requests
-        for (const [id, { reject }] of pendingRequests) {
-          reject(new Error("Connection closed"));
-          pendingRequests.delete(id);
-        }
-      });
-
-      wsConnection.on("error", (error) => {
-        clearTimeout(timeout);
-        state.editorConnected = false;
-        reject(error);
-      });
-    } catch (error) {
-      reject(error);
-    }
+export async function disposeEditorConnection(): Promise<void> {
+  ++connectionGeneration;
+  connectingPromise = null;
+  const socket = wsConnection;
+  wsConnection = null;
+  if (connectionState) connectionState.editorConnected = false;
+  connectionState = null;
+  if (!socket) return;
+  rejectSocketRequests(socket, new Error("Connection closed"));
+  if (socket.readyState === WebSocket.CLOSED) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => { socket.terminate(); resolve(); }, 1000);
+    socket.once("close", () => { clearTimeout(timer); resolve(); });
+    // terminate also safely cancels an unfinished handshake.
+    if (socket.readyState === WebSocket.CONNECTING) socket.terminate();
+    else socket.close();
   });
+}
+
+function rejectSocketRequests(socket: WebSocket, error: Error): void {
+  for (const [id, pending] of pendingRequests) {
+    if (pending.socket !== socket) continue;
+    pendingRequests.delete(id);
+    pending.reject(error);
+  }
+}
+
+function connectToGodot(host: string, port: number, state: ServerState, explicitToken?: string): Promise<{ success: boolean; message: string; info?: unknown }> {
+  if (connectingPromise) return connectingPromise;
+  const generation = ++connectionGeneration;
+  const attempt = establishConnection(host, port, state, generation, explicitToken);
+  connectingPromise = attempt;
+  void attempt.then(() => { if (connectingPromise === attempt) connectingPromise = null; }, () => { if (connectingPromise === attempt) connectingPromise = null; });
+  return attempt;
+}
+
+async function establishConnection(host: string, port: number, state: ServerState, generation: number, explicitToken?: string): Promise<{ success: boolean; message: string; info?: unknown }> {
+  if (!["127.0.0.1", "localhost", "[::1]", "::1"].includes(host.toLowerCase())) {
+    throw new Error("The Godot bridge only supports loopback connections. Use a local tunnel for remote editors.");
+  }
+  let token = explicitToken;
+  if (!token) {
+    if (!state.projectPath) throw new Error("Set the project path or provide a pairing token before connecting.");
+    const pairingPath = path.join(state.projectPath, ".godot", "godot-ai-bridge.json");
+    try {
+      const metadata = await lstat(pairingPath);
+      if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error("Invalid pairing file.");
+      if (process.getuid && metadata.uid !== process.getuid()) throw new Error("Pairing file belongs to another user.");
+      if (process.platform !== "win32" && (metadata.mode & 0o077) !== 0) throw new Error("Pairing credentials must be private (mode 0600).");
+      const pairing = JSON.parse(await readFile(pairingPath, "utf8"));
+      if (pairing.port !== port) throw new Error("Pairing port does not match the requested editor port.");
+      token = pairing.token;
+    } catch {
+      throw new Error("Private bridge pairing credentials are unavailable. Enable the updated Godot AI Bridge in this project first.");
+    }
+  }
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid bridge pairing token.");
+  if (generation !== connectionGeneration) throw new Error("Connection cancelled");
+  const url = `ws://${host === "::1" ? "[::1]" : host}:${port}`;
+  const socket = new WebSocket(url, `godot-ai-bridge.${token}`, { handshakeTimeout: 5000 });
+  wsConnection = socket;
+  connectionState = state;
+  socket.on("message", (data) => {
+    try {
+      const message = JSON.parse(data.toString());
+      const pending = pendingRequests.get(message.id);
+      if (!pending || pending.socket !== socket) return;
+      pendingRequests.delete(message.id);
+      if (message.error) pending.reject(new Error(message.error.message || "Unknown error"));
+      else pending.resolve(message.result);
+    } catch { console.error("Received invalid JSON from Godot bridge"); }
+  });
+  socket.on("close", () => {
+    if (wsConnection === socket) {
+      wsConnection = null;
+      state.editorConnected = false;
+      connectionState = null;
+    }
+    rejectSocketRequests(socket, new Error("Connection closed"));
+  });
+  // Retain an error handler after initialization; never expose handshake secrets.
+  socket.on("error", () => { rejectSocketRequests(socket, new Error("Godot bridge connection failed")); });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", () => reject(new Error("Godot bridge handshake failed; check pairing credentials.")));
+      socket.once("close", () => reject(new Error("Godot bridge closed before initialization.")));
+    });
+    if (generation !== connectionGeneration || wsConnection !== socket) throw new Error("Connection cancelled");
+    const info = await sendRequest("initialize", { client: "godot-mcp", version: "0.2.0", capabilities: ["scene_tree", "execute", "runtime"] }, 5000, socket);
+    if (generation !== connectionGeneration || wsConnection !== socket) throw new Error("Connection cancelled");
+    state.editorPort = port;
+    state.editorConnected = true;
+    return { success: true, message: `Connected to Godot editor at ${url}`, info };
+  } catch (error) {
+    socket.terminate();
+    if (wsConnection === socket) { wsConnection = null; state.editorConnected = false; connectionState = null; }
+    throw error;
+  }
+}
+
+function runtimeTimeout({ frames = 0, seconds = 0 }: { frames?: number; seconds?: number }): number {
+  // Match the bridge budget (one second per frame) plus network overhead.
+  return Math.max(30000, (seconds + frames + 10) * 1000);
 }
 
 function normalizeRuntimeArtifactPath(
@@ -814,9 +829,11 @@ function normalizeRuntimeArtifactPath(
 
 async function sendRequest(
   method: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  timeoutMs = 30000,
+  socket = wsConnection
 ): Promise<unknown> {
-  if (!wsConnection || wsConnection.readyState !== WebSocket.OPEN) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
     throw new Error("Not connected to Godot editor");
   }
 
@@ -826,9 +843,10 @@ async function sendRequest(
     const timeout = setTimeout(() => {
       pendingRequests.delete(id);
       reject(new Error(`Request timeout: ${method}`));
-    }, 30000);
+    }, timeoutMs);
 
     pendingRequests.set(id, {
+      socket,
       resolve: (value) => {
         clearTimeout(timeout);
         resolve(value);
@@ -846,6 +864,11 @@ async function sendRequest(
       params,
     });
 
-    wsConnection!.send(message);
+    socket.send(message, (error) => {
+      if (!error) return;
+      const pending = pendingRequests.get(id);
+      pendingRequests.delete(id);
+      pending?.reject(error);
+    });
   });
 }

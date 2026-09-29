@@ -4,7 +4,7 @@
  * Supports file-based setup and configuration of navigation nodes in .tscn scenes.
  */
 import { z } from "zod";
-import * as fs from "fs/promises";
+import * as fs from "../utils/project-fs.js";
 import { TscnParser } from "../parsers/tscn-parser.js";
 import { resolveProjectPath } from "../utils/path-utils.js";
 import { assertSceneParentExists, buildSceneNodePath, getSceneNodePath, normalizeSceneNodePath, sceneHasNodePath, } from "../utils/scene-path-utils.js";
@@ -454,9 +454,9 @@ export function buildNavigationBakePlan(descriptors, includeChecklist = true) {
     const links = descriptors.filter((node) => node.kind === "link");
     const missingRegionResources = regions
         .filter((region) => {
-        const has2DPoly = region.properties.navigation_polygon !== undefined;
-        const has3DMesh = region.properties.navigation_mesh !== undefined;
-        return !has2DPoly && !has3DMesh;
+        const has2DPoly = region.properties.navigation_polygon != null;
+        const has3DMesh = region.properties.navigation_mesh != null;
+        return region.dimension === "2d" ? !has2DPoly : !has3DMesh;
     })
         .map((region) => region.nodePath);
     const steps = includeChecklist
@@ -495,10 +495,12 @@ export function validateNavigationPathSetup(descriptors, agentNodePaths) {
         const layerMask = Number(agent.properties.navigation_layers ?? 1);
         const hasRegionOnLayer = regions.some((region) => {
             const regionMask = Number(region.properties.navigation_layers ?? 1);
-            return (layerMask & regionMask) !== 0;
+            return region.dimension === agent.dimension &&
+                region.properties.enabled !== false &&
+                (layerMask & regionMask) !== 0;
         });
         if (!hasRegionOnLayer) {
-            errors.push(`Agent '${agent.nodePath}' has no matching region by navigation_layers (${layerMask}).`);
+            errors.push(`Agent '${agent.nodePath}' has no matching region (enabled and same dimension) by navigation_layers (${layerMask}).`);
         }
     }
     for (const link of links) {

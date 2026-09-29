@@ -30,4 +30,5 @@ export type { ToolHandler, ResourceHandler, ServerState };
 export declare function createGodotMcpServer(registry?: Map<string, ToolHandler>): McpServer;
 /** Create the MCP v2 HTTP handler with stateless legacy compatibility. */
 export declare function createGodotHttpHandler(): McpHttpHandler;
+export declare function isMainEntrypoint(moduleUrl: string, argvPath: string | undefined): boolean;
 //# sourceMappingURL=index.d.ts.map

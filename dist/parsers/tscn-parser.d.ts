@@ -5,23 +5,35 @@
  * Reference: https://docs.godotengine.org/en/stable/contributing/development/file_formats/tscn.html
  */
 export interface SceneHeader {
+    attributes?: Record<string, string>;
     type: "gd_scene" | "gd_resource";
     loadSteps?: number;
     format: number;
     uid?: string;
 }
 export interface ExternalResource {
+    attributes?: Record<string, string>;
     type: string;
     path: string;
     id: string;
     uid?: string;
 }
 export interface SubResource {
+    attributes?: Record<string, string>;
+    literals?: Record<string, {
+        json: string;
+        text: string;
+    }>;
     type: string;
     id: string;
     properties: Record<string, unknown>;
 }
 export interface SceneNode {
+    attributes?: Record<string, string>;
+    literals?: Record<string, {
+        json: string;
+        text: string;
+    }>;
     name: string;
     type?: string;
     parent?: string;
@@ -33,6 +45,7 @@ export interface SceneNode {
     properties: Record<string, unknown>;
 }
 export interface SignalConnection {
+    attributes?: Record<string, string>;
     signal: string;
     from: string;
     to: string;
@@ -41,6 +54,7 @@ export interface SignalConnection {
     binds?: unknown[];
 }
 export interface ParsedScene {
+    extraSections?: string[];
     header: SceneHeader;
     externalResources: ExternalResource[];
     subResources: SubResource[];
@@ -66,12 +80,16 @@ export declare class TscnParser {
     private static serializeNode;
     private static parseConnection;
     private static serializeConnection;
+    private static escapeText;
+    private static extraAttributes;
+    private static preservedValue;
+    private static unknownAttributes;
     private static parseAttributes;
     private static parseProperty;
-    private static parseValue;
+    static parseValue(str: string): unknown;
     private static parseArray;
     private static parseDictionary;
-    private static serializeValue;
+    static serializeValue(value: unknown, literalStrings?: boolean, autoDetect?: boolean): string;
     /**
      * Check if a string is already in Godot value format
      */

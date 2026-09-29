@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
+import { realpathSync } from "node:fs";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler, } from "@modelcontextprotocol/node";
@@ -8,7 +9,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { registerSceneTools } from "./tools/scene-tools.js";
 import { registerScriptTools } from "./tools/script-tools.js";
-import { registerEditorTools } from "./tools/editor-tools.js";
+import { registerEditorTools, disposeEditorConnection } from "./tools/editor-tools.js";
+import { FileToolRegistry } from "./utils/tool-registry.js";
 import { registerShaderTools } from "./tools/shader-tools.js";
 import { registerResourceTools } from "./tools/resource-tools.js";
 import { registerDocsTools } from "./tools/docs-tools.js";
@@ -25,7 +27,7 @@ const state = {
     editorConnected: false,
     editorPort: 6550,
 };
-const tools = new Map();
+const tools = new FileToolRegistry();
 const resources = new Map();
 registerSceneTools(tools, state);
 registerScriptTools(tools, state);
@@ -98,7 +100,10 @@ function formatToolDescription(name, description) {
     if (requiresEditorBridgeConnection(name)) {
         notes.push("Prerequisite: Requires an active Godot AI Bridge connection (`godot_connect`).");
     }
-    if (!usesEditorBridgeTool(name)) {
+    if (name === "godot_init_project") {
+        notes.push("Path scope: Creates a new project at the explicitly supplied projectPath; existing files are protected by default.");
+    }
+    else if (!usesEditorBridgeTool(name)) {
         notes.push("Path scope: File operations are restricted to the configured project root.");
     }
     notes.push("Behavior: Inputs are schema-validated before execution.");
@@ -187,19 +192,44 @@ async function main() {
         const { server, handler } = await startHttpServer(options.httpPort);
         console.error(`MCP transport: stateless HTTP at http://127.0.0.1:${options.httpPort}/mcp`);
         const close = async () => {
+            await disposeEditorConnection();
             await handler.close();
             await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
         };
-        process.once("SIGINT", () => void close());
-        process.once("SIGTERM", () => void close());
+        installShutdown(close);
         return;
     }
-    serveStdio(() => createGodotMcpServer());
+    const stdio = serveStdio(() => createGodotMcpServer());
+    installShutdown(async () => {
+        await disposeEditorConnection();
+        await stdio.close();
+    }, true);
     console.error("MCP transport: stdio (2025 and 2026-07-28 protocol eras)");
 }
-const isMainModule = process.argv[1]
-    ? fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
-    : false;
+function installShutdown(close, onStdinEnd = false) {
+    let closing;
+    const shutdown = () => {
+        closing ??= close().catch(error => {
+            console.error("Shutdown failed:", error);
+            process.exitCode = 1;
+        });
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+    if (onStdinEnd)
+        process.stdin.once("end", shutdown);
+}
+export function isMainEntrypoint(moduleUrl, argvPath) {
+    if (!argvPath)
+        return false;
+    try {
+        return realpathSync(fileURLToPath(moduleUrl)) === realpathSync(path.resolve(argvPath));
+    }
+    catch {
+        return false;
+    }
+}
+const isMainModule = isMainEntrypoint(import.meta.url, process.argv[1]);
 if (isMainModule) {
     main().catch((error) => {
         console.error("Fatal error:", error);

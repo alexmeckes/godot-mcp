@@ -56,3 +56,27 @@ describe("path utils", () => {
     );
   });
 });
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+
+describe("real filesystem containment", () => {
+  it("blocks existing and new outputs through escaping symlinks, including dangling links", () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "path-regression-"));
+    try {
+      const root = path.join(temp, "project");
+      const outside = path.join(temp, "outside");
+      fs.mkdirSync(root); fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, "secret"), "data");
+      fs.symlinkSync(outside, path.join(root, "link"), process.platform === "win32" ? "junction" : "dir");
+      fs.symlinkSync(path.join(outside, "absent"), path.join(root, "dangling"));
+      expect(() => resolveProjectPath("link/secret", root)).toThrow(/escapes/);
+      expect(() => resolveProjectPath("link/new/sub/file", root)).toThrow(/escapes/);
+      expect(() => resolveProjectPath("dangling", root)).toThrow(/Dangling/);
+      fs.mkdirSync(path.join(root, "assets"));
+      fs.symlinkSync(path.join(root,"assets"),path.join(root,"internal"), process.platform === "win32" ? "junction" : "dir");
+      expect(resolveProjectPath("internal/new",root)).toBe(path.join(root,"internal/new"));
+      expect(resolveProjectPath("..valid/file",root)).toBe(path.join(root,"..valid/file"));
+    } finally { fs.rmSync(temp,{recursive:true,force:true}); }
+  });
+});

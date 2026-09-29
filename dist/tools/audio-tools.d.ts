@@ -32,6 +32,10 @@ export declare function serializeAudioBusLayoutContent(buses: AudioBus[]): strin
 export declare function parseAudioBusLayoutContent(content: string): AudioBus[];
 export declare function setDefaultBusLayoutInProject(projectContent: string, layoutResPath: string): string;
 export declare function getDefaultBusLayoutFromProject(projectContent: string): string | null;
+/** Keep the full resource document, including unknown fields and effect resources.
+ * Only bus assignments are edited/reindexed; unused subresources remain harmless.
+ */
+export declare function updateAudioBusLayoutContent(content: string | null, buses: AudioBus[]): string;
 export declare function buildEffectChainScript(presetName: keyof typeof AUDIO_EFFECT_PRESETS, busName: string, clearExisting: boolean): string;
 export declare function applyMixProfileToBuses(buses: AudioBus[], overrides: AudioMixOverride[], createMissingBuses: boolean): {
     buses: AudioBus[];

@@ -9,6 +9,8 @@ var output_buffer: Array[Dictionary] = []
 var error_buffer: Array[Dictionary] = []
 const MAX_OUTPUT_LINES: int = 500
 const MAX_ERROR_COUNT: int = 100
+var _runtime_log_active := false
+var _runtime_log_cursor := 0
 const LOG_LEVELS := ["debug", "info", "warning", "error"]
 
 
@@ -214,15 +216,26 @@ func _handle_remove_node(params: Dictionary) -> Dictionary:
 
 	var parent = node.get_parent()
 	var scene_path := _scene_tree_path_for(node, edited_scene)
+	var sibling_index := node.get_index()
+	var owners: Array = []
+	_collect_subtree_owners(node, owners)
 
 	undo_redo.create_action("Remove Node: " + node.name)
 	undo_redo.add_do_method(parent, "remove_child", node)
 	undo_redo.add_undo_method(parent, "add_child", node)
-	undo_redo.add_undo_property(node, "owner", edited_scene)
+	undo_redo.add_undo_method(parent, "move_child", node, sibling_index)
+	for entry in owners:
+		undo_redo.add_undo_property(entry[0], "owner", entry[1])
 	undo_redo.add_undo_reference(node)
 	undo_redo.commit_action()
 
 	return {"result": {"removed": scene_path}}
+
+
+func _collect_subtree_owners(node: Node, owners: Array) -> void:
+	owners.append([node, node.owner])
+	for child in node.get_children():
+		_collect_subtree_owners(child, owners)
 
 
 func _handle_modify_node(params: Dictionary) -> Dictionary:
@@ -408,7 +421,14 @@ func _send_runtime_request(method: String, params: Dictionary) -> Dictionary:
 			}
 		}
 
-	var response = await debugger_plugin.send_runtime_request(method, params)
+	# A frame wait can run slower than the nominal frame rate. Budget one second
+	# per requested frame, plus the explicit duration and transport overhead.
+	var duration := maxf(0.0, float(params.get("seconds", 0.0)))
+	var frames := maxi(0, int(params.get("frames", params.get("holdFrames", 0))))
+	if duration > 3600.0 or frames > 3600:
+		return {"error": {"code": -32602, "message": "Runtime waits are limited to 3600 seconds and 3600 frames."}}
+	var timeout := maxf(5.0, duration + float(frames) + 5.0)
+	var response = await debugger_plugin.send_runtime_request(method, params, timeout)
 	if response is Dictionary:
 		return response
 
@@ -590,6 +610,7 @@ func _error_response(id, code: int, message: String) -> String:
 
 
 func _handle_get_errors(params: Dictionary) -> Dictionary:
+	_ingest_runtime_log()
 	var errors: Array = []
 	var include_runtime: bool = params.get("include_runtime", true)
 	var include_script: bool = params.get("include_script", true)
@@ -665,6 +686,7 @@ func _handle_get_errors(params: Dictionary) -> Dictionary:
 	return {
 		"result": {
 			"errors": errors,
+			"capture": _runtime_capture_status(),
 			"count": errors.size(),
 			"runtime_count": error_buffer.size(),
 			"source_counts": source_counts,
@@ -680,6 +702,7 @@ func _handle_get_errors(params: Dictionary) -> Dictionary:
 
 
 func _handle_get_output(params: Dictionary) -> Dictionary:
+	_ingest_runtime_log()
 	var lines: int = params.get("lines", 50)
 	var level: String = _normalize_log_level(str(params.get("level", "all")))
 	var source: String = str(params.get("source", "all")).to_lower()
@@ -703,6 +726,7 @@ func _handle_get_output(params: Dictionary) -> Dictionary:
 	return {
 		"result": {
 			"output": output_lines,
+			"capture": _runtime_capture_status(),
 			"entries": recent_output if include_metadata else [],
 			"total_lines": output_buffer.size(),
 			"matched_lines": filtered_output.size(),
@@ -810,6 +834,47 @@ func _scene_tree_path_for(node: Node, edited_scene: Node) -> String:
 	return edited_scene.name + "/" + relative_path
 
 
+func begin_runtime_log() -> void:
+	_runtime_log_active = true
+	_runtime_log_cursor = 0
+
+
+func end_runtime_log() -> void:
+	_ingest_runtime_log()
+	_runtime_log_active = false
+
+
+func _runtime_capture_status() -> Dictionary:
+	var logging_enabled := bool(ProjectSettings.get_setting_with_override("debug/file_logging/enable_logging"))
+	var log_info := _resolve_latest_log_file_path()
+	var available := logging_enabled and not log_info.has("error")
+	return {
+		"source": "log_file", "active": _runtime_log_active,
+		"available": available,
+		"message": "Runtime output is read from the configured log file; debugger stack capture is unavailable." if available else "Runtime log capture unavailable. Enable debug/file_logging/enable_logging and check debug/file_logging/log_path.",
+		"log_file": log_info.get("path", "")
+	}
+
+
+func _ingest_runtime_log() -> void:
+	if not _runtime_log_active or not bool(_runtime_capture_status().get("available", false)):
+		return
+	var scan := _scan_recent_log_entries(MAX_OUTPUT_LINES, "all", "", _runtime_log_cursor)
+	if scan.has("error"):
+		return
+	_runtime_log_cursor = int(scan.get("next_since_line", 0))
+	for entry in scan.get("entries", []):
+		var text := str(entry.get("text", ""))
+		var level := str(entry.get("level", "info"))
+		log_output(text, level, "log_file")
+		if level == "error" or level == "warning":
+			log_error({
+				"message": text, "level": level, "type": level,
+				"source": "log_file", "log_file": scan.get("log_file", ""),
+				"line_number": entry.get("line_number", 0)
+			})
+
+
 func log_output(text: String, level: String = "info", source: String = "runtime") -> void:
 	var message: String = text.strip_edges()
 	if message.is_empty():
@@ -906,29 +971,14 @@ func _extract_timestamp_from_line(line: String) -> String:
 
 
 func _resolve_latest_log_file_path() -> Dictionary:
-	var user_path := OS.get_user_data_dir()
-	var logs_dir := user_path + "/logs"
-	var dir := DirAccess.open(logs_dir)
-	if not dir:
-		return {"error": "Cannot access logs directory: " + logs_dir}
-
-	var log_files: Array[String] = []
-	dir.list_dir_begin()
-	var file_name := dir.get_next()
-	while file_name != "":
-		if file_name.ends_with(".log"):
-			log_files.append(logs_dir + "/" + file_name)
-		file_name = dir.get_next()
-	dir.list_dir_end()
-
-	if log_files.is_empty():
-		return {"error": "No log files found"}
-
-	log_files.sort_custom(func(a: String, b: String) -> bool:
-		return FileAccess.get_modified_time(a) > FileAccess.get_modified_time(b)
-	)
-
-	return {"path": log_files[0]}
+	# Respect the project's configured active log, rather than choosing a stale
+	# rotated log by modification time. Standard engine output is not delivered
+	# to EditorDebuggerPlugin._capture; this is an explicit log-file fallback.
+	var log_path := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path"))
+	log_path = ProjectSettings.globalize_path(log_path)
+	if not FileAccess.file_exists(log_path):
+		return {"error": "Runtime log unavailable: " + log_path}
+	return {"path": log_path}
 
 
 func _scan_recent_log_entries(
@@ -950,11 +1000,16 @@ func _scan_recent_log_entries(
 	file.close()
 
 	var all_lines := content.replace("\r", "").split("\n")
+	# split() includes the unfinished final line (empty after a trailing newline).
+	# Only advance the cursor past complete lines so later appends are not lost.
+	var complete_lines := maxi(0, all_lines.size() - 1)
+	if since_line > complete_lines:
+		since_line = 0
 	var matched_entries: Array[Dictionary] = []
 	var level_counts := {"debug": 0, "info": 0, "warning": 0, "error": 0}
 	var normalized_filter: String = _normalize_log_level(filter_level)
 
-	for i in range(all_lines.size()):
+	for i in range(complete_lines):
 		var line_number: int = i + 1
 		if since_line > 0 and line_number <= since_line:
 			continue
@@ -980,9 +1035,9 @@ func _scan_recent_log_entries(
 	return {
 		"log_file": log_path,
 		"entries": recent_entries,
-		"total_lines": all_lines.size(),
+		"total_lines": complete_lines,
 		"matched_lines": matched_entries.size(),
-		"next_since_line": all_lines.size(),
+		"next_since_line": complete_lines,
 		"level_counts": level_counts,
 	}
 

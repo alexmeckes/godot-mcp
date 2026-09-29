@@ -1,22 +1,20 @@
-/**
- * TSCN (Text Scene) Parser for Godot 4.x
- *
- * Parses and serializes Godot's text-based scene format.
- * Reference: https://docs.godotengine.org/en/stable/contributing/development/file_formats/tscn.html
- */
+import { splitGodotStatements, splitGodotList } from "./godot-text.js";
 export class TscnParser {
     /**
      * Parse a TSCN file content into structured data
      */
     static parse(content) {
-        const lines = content.split("\n");
+        const lines = splitGodotStatements(content);
         let index = 0;
+        if (!/^\[gd_(scene|resource)(?:\s|\])/.test(lines[0] || ""))
+            throw new Error("Expected a Godot scene/resource header");
         const result = {
             header: { type: "gd_scene", format: 3 },
             externalResources: [],
             subResources: [],
             nodes: [],
             connections: [],
+            extraSections: [],
         };
         while (index < lines.length) {
             const line = lines[index].trim();
@@ -42,8 +40,17 @@ export class TscnParser {
                 result.connections.push(this.parseConnection(line));
                 index++;
             }
-            else {
+            else if (line.startsWith("[")) {
+                if (!/^\[editable(?:\s|\])/.test(line) && !(result.header.type === "gd_resource" && line === "[resource]"))
+                    throw new Error(`Unsupported Godot section: ${line}`);
+                const section = [line];
                 index++;
+                while (index < lines.length && !lines[index].startsWith("["))
+                    section.push(lines[index++]);
+                result.extraSections.push(section.join("\n"));
+            }
+            else {
+                throw new Error(`Unexpected Godot statement: ${line.slice(0, 80)}`);
             }
         }
         return result;
@@ -77,6 +84,7 @@ export class TscnParser {
         for (const connection of scene.connections) {
             lines.push(this.serializeConnection(connection));
         }
+        lines.push(...(scene.extraSections || []));
         return lines.join("\n").trim() + "\n";
     }
     // Header parsing
@@ -85,6 +93,7 @@ export class TscnParser {
         const attrs = this.parseAttributes(line);
         return {
             type,
+            attributes: this.parseAttributes(line, false),
             loadSteps: attrs.load_steps ? parseInt(attrs.load_steps, 10) : undefined,
             format: attrs.format ? parseInt(attrs.format, 10) : 3,
             uid: attrs.uid,
@@ -97,14 +106,15 @@ export class TscnParser {
         }
         parts.push(`format=${header.format}`);
         if (header.uid) {
-            parts.push(`uid="${header.uid}"`);
+            parts.push(`uid="${this.escapeText(String(header.uid))}"`);
         }
-        return parts.join(" ") + "]";
+        return parts.join(" ") + this.extraAttributes(header.attributes, ["load_steps", "format", "uid"]) + "]";
     }
     // External resource parsing
     static parseExtResource(line) {
         const attrs = this.parseAttributes(line);
         return {
+            attributes: this.unknownAttributes(attrs, ["type", "path", "id", "uid"]),
             type: attrs.type || "",
             path: attrs.path || "",
             id: attrs.id || "",
@@ -112,11 +122,11 @@ export class TscnParser {
         };
     }
     static serializeExtResource(res) {
-        let result = `[ext_resource type="${res.type}" path="${res.path}"`;
+        let result = `[ext_resource type="${this.escapeText(String(res.type))}" path="${this.escapeText(String(res.path))}"`;
         if (res.uid) {
-            result += ` uid="${res.uid}"`;
+            result += ` uid="${this.escapeText(String(res.uid))}"`;
         }
-        result += ` id="${res.id}"]`;
+        result += ` id="${this.escapeText(String(res.id))}"${this.extraAttributes(res.attributes, ["type", "path", "uid", "id"])}]`;
         return result;
     }
     // Sub-resource parsing
@@ -124,9 +134,11 @@ export class TscnParser {
         const headerLine = lines[startIndex].trim();
         const attrs = this.parseAttributes(headerLine);
         const subResource = {
+            attributes: attrs,
             type: attrs.type || "",
             id: attrs.id || "",
             properties: {},
+            literals: {},
         };
         let index = startIndex + 1;
         while (index < lines.length) {
@@ -137,6 +149,7 @@ export class TscnParser {
             const { key, value } = this.parseProperty(line);
             if (key) {
                 subResource.properties[key] = value;
+                subResource.literals[key] = { json: JSON.stringify(value), text: line.slice(line.indexOf("=") + 1).trim() };
             }
             index++;
         }
@@ -144,9 +157,9 @@ export class TscnParser {
     }
     static serializeSubResource(res) {
         const lines = [];
-        lines.push(`[sub_resource type="${res.type}" id="${res.id}"]`);
+        lines.push(`[sub_resource type="${this.escapeText(String(res.type))}" id="${this.escapeText(String(res.id))}"${this.extraAttributes(res.attributes, ["type", "id"])}]`);
         for (const [key, value] of Object.entries(res.properties)) {
-            lines.push(`${key} = ${this.serializeValue(value)}`);
+            lines.push(`${key} = ${this.preservedValue(value, res.literals?.[key])}`);
         }
         return lines;
     }
@@ -155,6 +168,7 @@ export class TscnParser {
         const headerLine = lines[startIndex].trim();
         const attrs = this.parseAttributes(headerLine);
         const node = {
+            attributes: attrs,
             name: attrs.name || "",
             type: attrs.type,
             parent: attrs.parent,
@@ -164,6 +178,7 @@ export class TscnParser {
             index: attrs.index ? parseInt(attrs.index, 10) : undefined,
             groups: attrs.groups ? this.parseArray(attrs.groups) : undefined,
             properties: {},
+            literals: {},
         };
         let index = startIndex + 1;
         while (index < lines.length) {
@@ -174,6 +189,7 @@ export class TscnParser {
             const { key, value } = this.parseProperty(line);
             if (key) {
                 node.properties[key] = value;
+                node.literals[key] = { json: JSON.stringify(value), text: line.slice(line.indexOf("=") + 1).trim() };
             }
             index++;
         }
@@ -181,32 +197,32 @@ export class TscnParser {
     }
     static serializeNode(node) {
         const lines = [];
-        let header = `[node name="${node.name}"`;
+        let header = `[node name="${this.escapeText(String(node.name))}"`;
         if (node.type) {
-            header += ` type="${node.type}"`;
+            header += ` type="${this.escapeText(String(node.type))}"`;
         }
         if (node.parent !== undefined) {
-            header += ` parent="${node.parent}"`;
+            header += ` parent="${this.escapeText(String(node.parent))}"`;
         }
         if (node.instance) {
             header += ` instance=${node.instance}`;
         }
         if (node.instancePlaceholder) {
-            header += ` instance_placeholder="${node.instancePlaceholder}"`;
+            header += ` instance_placeholder="${this.escapeText(String(node.instancePlaceholder))}"`;
         }
         if (node.owner) {
-            header += ` owner="${node.owner}"`;
+            header += ` owner="${this.escapeText(String(node.owner))}"`;
         }
         if (node.index !== undefined) {
             header += ` index=${node.index}`;
         }
         if (node.groups && node.groups.length > 0) {
-            header += ` groups=${this.serializeValue(node.groups)}`;
+            header += ` groups=${this.serializeValue(node.groups, false, false)}`;
         }
-        header += "]";
+        header += this.extraAttributes(node.attributes, ["name", "type", "parent", "instance", "instance_placeholder", "owner", "index", "groups"]) + "]";
         lines.push(header);
         for (const [key, value] of Object.entries(node.properties)) {
-            lines.push(`${key} = ${this.serializeValue(value)}`);
+            lines.push(`${key} = ${this.preservedValue(value, node.literals?.[key])}`);
         }
         return lines;
     }
@@ -214,6 +230,7 @@ export class TscnParser {
     static parseConnection(line) {
         const attrs = this.parseAttributes(line);
         return {
+            attributes: this.unknownAttributes(attrs, ["signal", "from", "to", "method", "flags", "binds"]),
             signal: attrs.signal || "",
             from: attrs.from || "",
             to: attrs.to || "",
@@ -223,34 +240,80 @@ export class TscnParser {
         };
     }
     static serializeConnection(conn) {
-        let result = `[connection signal="${conn.signal}" from="${conn.from}" to="${conn.to}" method="${conn.method}"`;
+        let result = `[connection signal="${this.escapeText(String(conn.signal))}" from="${this.escapeText(String(conn.from))}" to="${this.escapeText(String(conn.to))}" method="${this.escapeText(String(conn.method))}"`;
         if (conn.flags !== undefined) {
             result += ` flags=${conn.flags}`;
         }
         if (conn.binds && conn.binds.length > 0) {
-            result += ` binds=${this.serializeValue(conn.binds)}`;
+            result += ` binds=${this.serializeValue(conn.binds, false, false)}`;
         }
-        result += "]";
+        result += this.extraAttributes(conn.attributes, ["signal", "from", "to", "method", "flags", "binds"]) + "]";
         return result;
     }
     // Utility methods
-    static parseAttributes(line) {
+    static escapeText(text) {
+        return text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+    }
+    static extraAttributes(attrs, known) {
+        return Object.entries(attrs || {}).filter(([key]) => !known.includes(key))
+            .map(([key, value]) => ` ${key}=${value}`).join("");
+    }
+    static preservedValue(value, original) {
+        return original?.json === JSON.stringify(value) ? original.text : this.serializeValue(value, !original, !original);
+    }
+    static unknownAttributes(attrs, known) {
+        const remaining = Object.fromEntries(Object.entries(attrs).filter(([key]) => !known.includes(key)));
+        return Object.keys(remaining).length ? remaining : undefined;
+    }
+    static parseAttributes(line, decode = true) {
         const attrs = {};
-        // Match key="value", key=[array], or key=value patterns
-        const regex = /(\w+)=(?:"([^"]*)"|(\[[^\]]*\])|([^\s\]]+))/g;
-        let match;
-        while ((match = regex.exec(line)) !== null) {
-            const key = match[1];
-            // Priority: quoted string, then array, then unquoted value
-            const value = match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]);
-            attrs[key] = value;
+        const body = line.slice(1, -1).replace(/^\S+\s*/, "");
+        const tokens = [];
+        let token = "", depth = 0, quoted = false, escaped = false;
+        for (const char of body) {
+            if (quoted) {
+                token += char;
+                if (escaped)
+                    escaped = false;
+                else if (char === "\\")
+                    escaped = true;
+                else if (char === '"')
+                    quoted = false;
+                continue;
+            }
+            if (char === '"')
+                quoted = true;
+            if ("([{".includes(char))
+                depth++;
+            if (")]}".includes(char))
+                depth--;
+            if (/\s/.test(char) && !quoted && !depth) {
+                if (token)
+                    tokens.push(token);
+                token = "";
+            }
+            else
+                token += char;
         }
+        if (token)
+            tokens.push(token);
+        for (const token of tokens) {
+            const match = token.match(/^(\w+)=([\s\S]+)$/);
+            if (!match)
+                throw new Error(`Unsupported section attribute: ${token}`);
+            attrs[match[1]] = match[2];
+        }
+        if (decode)
+            for (const key of ["name", "type", "parent", "instance_placeholder", "owner", "path", "id", "uid", "signal", "from", "to", "method"]) {
+                if (attrs[key]?.startsWith('"'))
+                    attrs[key] = this.parseValue(attrs[key]);
+            }
         return attrs;
     }
     static parseProperty(line) {
         const eqIndex = line.indexOf("=");
         if (eqIndex === -1) {
-            return { key: "", value: null };
+            throw new Error(`Invalid Godot property: ${line.slice(0, 80)}`);
         }
         const key = line.substring(0, eqIndex).trim();
         const valueStr = line.substring(eqIndex + 1).trim();
@@ -268,13 +331,13 @@ export class TscnParser {
             return false;
         // String
         if (str.startsWith('"') && str.endsWith('"')) {
-            return str.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+            return str.slice(1, -1).replace(/\\([\\"nrtbf])/g, (_, c) => ({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" }[c] ?? c));
         }
         // Number
         if (/^-?\d+$/.test(str)) {
             return parseInt(str, 10);
         }
-        if (/^-?\d+\.\d+$/.test(str)) {
+        if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(str)) {
             return parseFloat(str);
         }
         // Vector2
@@ -297,17 +360,17 @@ export class TscnParser {
         }
         // ExtResource reference
         if (str.startsWith("ExtResource(")) {
-            const id = str.slice(12, -1).replace(/"/g, "");
+            const id = this.parseValue(str.slice(12, -1));
             return { _type: "ExtResource", id };
         }
         // SubResource reference
         if (str.startsWith("SubResource(")) {
-            const id = str.slice(12, -1).replace(/"/g, "");
+            const id = this.parseValue(str.slice(12, -1));
             return { _type: "SubResource", id };
         }
         // NodePath
         if (str.startsWith("NodePath(")) {
-            const path = str.slice(9, -1).replace(/"/g, "");
+            const path = this.parseValue(str.slice(9, -1));
             return { _type: "NodePath", path };
         }
         // Array
@@ -319,88 +382,31 @@ export class TscnParser {
             return this.parseDictionary(str);
         }
         // Return as string if unknown
-        return str;
+        return { _type: "Raw", value: str };
     }
     static parseArray(str) {
-        str = str.trim();
-        if (!str.startsWith("[") || !str.endsWith("]")) {
-            return [];
-        }
-        const inner = str.slice(1, -1).trim();
-        if (inner === "")
-            return [];
-        const result = [];
-        let depth = 0;
-        let current = "";
-        let inString = false;
-        for (let i = 0; i < inner.length; i++) {
-            const char = inner[i];
-            if (char === '"' && inner[i - 1] !== "\\") {
-                inString = !inString;
-            }
-            if (!inString) {
-                if (char === "[" || char === "{" || char === "(")
-                    depth++;
-                if (char === "]" || char === "}" || char === ")")
-                    depth--;
-                if (char === "," && depth === 0) {
-                    result.push(this.parseValue(current.trim()));
-                    current = "";
-                    continue;
-                }
-            }
-            current += char;
-        }
-        if (current.trim()) {
-            result.push(this.parseValue(current.trim()));
-        }
-        return result;
+        if (!str.startsWith("[") || !str.endsWith("]"))
+            throw new Error("Incomplete Godot array");
+        return splitGodotList(str.slice(1, -1)).map(value => this.parseValue(value));
     }
     static parseDictionary(str) {
-        str = str.trim();
-        if (!str.startsWith("{") || !str.endsWith("}")) {
-            return {};
-        }
-        const inner = str.slice(1, -1).trim();
-        if (inner === "")
-            return {};
-        const result = {};
-        let depth = 0;
-        let current = "";
-        let inString = false;
-        const pairs = [];
-        for (let i = 0; i < inner.length; i++) {
-            const char = inner[i];
-            if (char === '"' && inner[i - 1] !== "\\") {
-                inString = !inString;
-            }
-            if (!inString) {
-                if (char === "[" || char === "{" || char === "(")
-                    depth++;
-                if (char === "]" || char === "}" || char === ")")
-                    depth--;
-                if (char === "," && depth === 0) {
-                    pairs.push(current.trim());
-                    current = "";
-                    continue;
-                }
-            }
-            current += char;
-        }
-        if (current.trim()) {
-            pairs.push(current.trim());
-        }
-        for (const pair of pairs) {
-            const colonIndex = pair.indexOf(":");
-            if (colonIndex !== -1) {
-                const key = this.parseValue(pair.substring(0, colonIndex).trim());
-                const value = this.parseValue(pair.substring(colonIndex + 1).trim());
-                result[String(key)] = value;
-            }
+        if (!str.startsWith("{") || !str.endsWith("}"))
+            throw new Error("Incomplete Godot dictionary");
+        const result = Object.create(null);
+        for (const pair of splitGodotList(str.slice(1, -1))) {
+            const parts = splitGodotList(pair, ":");
+            if (parts.length !== 2)
+                throw new Error("Unsupported Godot dictionary entry");
+            const key = this.parseValue(parts[0]);
+            // Godot supports arbitrary Variant keys; preserve those as literals instead
+            // of coercing keys into JS strings or losing the resource-reference type.
+            if (typeof key !== "string" || key === "_type")
+                return { _type: "Raw", value: str };
+            result[key] = this.parseValue(parts[1]);
         }
         return result;
     }
-    static serializeValue(value) {
+    static serializeValue(value, literalStrings = true, autoDetect = true) {
         if (value === null)
             return "null";
         if (typeof value === "boolean")
@@ -409,17 +415,22 @@ export class TscnParser {
             return String(value);
         if (typeof value === "string") {
             // Check if it's already a Godot value format (ExtResource, Vector2, etc.)
-            if (this.isGodotValueString(value)) {
+            if (literalStrings && this.isGodotValueString(value)) {
                 return value;
             }
-            return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+            return `"${this.escapeText(value)}"`;
         }
         if (Array.isArray(value)) {
-            const items = value.map((v) => this.serializeValue(v));
+            const items = value.map((v) => this.serializeValue(v, literalStrings, autoDetect));
             return `[${items.join(", ")}]`;
         }
         if (typeof value === "object" && value !== null) {
             const obj = value;
+            if (obj._type === "Raw" && typeof obj.value === "string") {
+                if (splitGodotStatements(obj.value).length !== 1)
+                    throw new Error("Expected one Godot Variant literal");
+                return obj.value;
+            }
             // Special types with explicit _type
             if (obj._type === "Vector2") {
                 return `Vector2(${obj.x}, ${obj.y})`;
@@ -431,34 +442,33 @@ export class TscnParser {
                 return `Color(${obj.r}, ${obj.g}, ${obj.b}, ${obj.a})`;
             }
             if (obj._type === "ExtResource") {
-                return `ExtResource("${obj.id}")`;
+                return `ExtResource("${this.escapeText(String(obj.id))}")`;
             }
             if (obj._type === "SubResource") {
-                return `SubResource("${obj.id}")`;
+                return `SubResource("${this.escapeText(String(obj.id))}")`;
             }
             if (obj._type === "NodePath") {
-                return `NodePath("${obj.path}")`;
+                return `NodePath("${this.escapeText(String(obj.path))}")`;
             }
             // Auto-detect Vector2 (has x, y, no z, no _type)
             const keys = Object.keys(obj);
-            if (keys.length === 2 && 'x' in obj && 'y' in obj && typeof obj.x === 'number' && typeof obj.y === 'number') {
+            if (autoDetect && keys.length === 2 && 'x' in obj && 'y' in obj && typeof obj.x === 'number' && typeof obj.y === 'number') {
                 return `Vector2(${obj.x}, ${obj.y})`;
             }
             // Auto-detect Vector3 (has x, y, z, no _type)
-            if (keys.length === 3 && 'x' in obj && 'y' in obj && 'z' in obj &&
+            if (autoDetect && keys.length === 3 && 'x' in obj && 'y' in obj && 'z' in obj &&
                 typeof obj.x === 'number' && typeof obj.y === 'number' && typeof obj.z === 'number') {
                 return `Vector3(${obj.x}, ${obj.y}, ${obj.z})`;
             }
             // Auto-detect Color (has r, g, b, optionally a)
-            if (('r' in obj && 'g' in obj && 'b' in obj) &&
+            if (autoDetect && ('r' in obj && 'g' in obj && 'b' in obj) &&
                 typeof obj.r === 'number' && typeof obj.g === 'number' && typeof obj.b === 'number') {
                 const a = typeof obj.a === 'number' ? obj.a : 1.0;
                 return `Color(${obj.r}, ${obj.g}, ${obj.b}, ${a})`;
             }
             // Regular dictionary (filter out internal _type if present)
             const pairs = Object.entries(obj)
-                .filter(([k]) => !k.startsWith('_'))
-                .map(([k, v]) => `${this.serializeValue(k)}: ${this.serializeValue(v)}`);
+                .map(([k, v]) => `${this.serializeValue(k, false, false)}: ${this.serializeValue(v, literalStrings, autoDetect)}`);
             return `{${pairs.join(", ")}}`;
         }
         return String(value);
@@ -488,6 +498,8 @@ export class TscnParser {
      * Add a node to a parsed scene
      */
     static addNode(scene, node) {
+        if (node.parent === undefined && scene.nodes.some(existing => existing.parent === undefined))
+            throw new Error("Scene already has a root node; specify a parent");
         scene.nodes.push({
             ...node,
             properties: node.properties || {},
@@ -499,6 +511,14 @@ export class TscnParser {
      * Remove a node from a parsed scene (and its children)
      */
     static removeNode(scene, nodePath) {
+        const removingRoot = scene.nodes.some(node => node.parent === undefined && node.name === nodePath);
+        if (removingRoot) {
+            scene.nodes = [];
+            scene.connections = [];
+            scene.extraSections = [];
+            this.updateLoadSteps(scene);
+            return;
+        }
         // Build the full path for the node
         const getNodePath = (node) => {
             if (!node.parent)
@@ -513,7 +533,7 @@ export class TscnParser {
         // Find children
         for (const node of scene.nodes) {
             const path = getNodePath(node);
-            if (path.startsWith(nodePath + "/") || node.parent?.startsWith(nodePath)) {
+            if (path.startsWith(nodePath + "/")) {
                 pathsToRemove.add(path);
             }
         }
@@ -540,14 +560,81 @@ export class TscnParser {
         const node = scene.nodes.find((n) => getNodePath(n) === nodePath);
         if (!node)
             return false;
-        if (updates.name !== undefined)
-            node.name = updates.name;
+        if (updates.name !== undefined && updates.name !== node.name) {
+            const newName = updates.name;
+            if (!newName || /[\/.:@"\n]/.test(newName))
+                throw new Error("Invalid node name");
+            const newPath = node.parent && node.parent !== "." ? `${node.parent}/${newName}` : newName;
+            if (scene.nodes.some(n => n !== node && getNodePath(n) === newPath))
+                throw new Error(`Node already exists: ${newPath}`);
+            const isRoot = node.parent === undefined;
+            const replacePath = (value) => !isRoot && (value === nodePath || value.startsWith(nodePath + "/")) ? newPath + value.slice(nodePath.length) : value;
+            // NodePaths can be relative to their containing node. Resolve to root-relative
+            // coordinates, remap the renamed subtree, then restore the relative path.
+            const rewriteValue = (value, context) => {
+                if (!value || typeof value !== "object")
+                    return value;
+                if (Array.isArray(value))
+                    return value.map(v => rewriteValue(v, context));
+                const obj = value;
+                if (obj._type === "NodePath" && typeof obj.path === "string") {
+                    // Empty paths mean no target; subname-only paths refer to this node.
+                    if (!obj.path || obj.path.startsWith(":"))
+                        return value;
+                    if (obj.path.startsWith("/"))
+                        throw new Error("Cannot safely rename a scene containing absolute NodePaths");
+                    const [target, ...subnames] = obj.path.split(":");
+                    const resolve = (base, relative) => { const parts = base ? base.split("/") : []; for (const part of relative.split("/")) {
+                        if (part === "..") {
+                            if (!parts.length)
+                                throw new Error("Cannot safely rename a NodePath outside this scene");
+                            parts.pop();
+                        }
+                        else if (part && part !== ".")
+                            parts.push(part);
+                    } return parts.join("/"); };
+                    const before = resolve(context, target);
+                    const from = replacePath(context).split("/").filter(Boolean);
+                    const to = replacePath(before).split("/").filter(Boolean);
+                    while (from.length && to.length && from[0] === to[0]) {
+                        from.shift();
+                        to.shift();
+                    }
+                    return { ...obj, path: ([...from.map(() => ".."), ...to].join("/") || ".") + (subnames.length ? ":" + subnames.join(":") : "") };
+                }
+                if (obj._type === "Raw") {
+                    if (typeof obj.value === "string" && obj.value.includes("NodePath("))
+                        throw new Error("Cannot safely rename NodePaths in an unsupported Variant");
+                    return value;
+                }
+                return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, rewriteValue(v, context)]));
+            };
+            if (scene.subResources.some(r => JSON.stringify(r.properties).includes("NodePath")) || scene.connections.some(c => JSON.stringify(c.binds || []).includes("NodePath")) || (scene.extraSections || []).some(s => s.includes(nodePath)))
+                throw new Error("Cannot safely rename references in scene resources or extra sections");
+            const rewritten = scene.nodes.map(n => ({ n, properties: rewriteValue(n.properties, n.parent === undefined ? "" : getNodePath(n)) }));
+            for (const { n, properties } of rewritten) {
+                n.properties = properties;
+                if (n.parent && n.parent !== ".")
+                    n.parent = replacePath(n.parent);
+                if (n.owner)
+                    n.owner = replacePath(n.owner);
+            }
+            for (const conn of scene.connections) {
+                conn.from = replacePath(conn.from);
+                conn.to = replacePath(conn.to);
+            }
+            node.name = newName;
+        }
         if (updates.type !== undefined)
             node.type = updates.type;
         if (updates.groups !== undefined)
             node.groups = updates.groups;
         if (updates.properties !== undefined) {
             node.properties = { ...node.properties, ...updates.properties };
+            // Explicit tool inputs use the public Variant shorthand conventions.
+            // Original literal metadata applies only to values retained from disk.
+            for (const key of Object.keys(updates.properties))
+                delete node.literals?.[key];
         }
         return true;
     }
@@ -555,24 +642,24 @@ export class TscnParser {
      * Get the scene tree as a hierarchical structure
      */
     static getSceneTree(scene) {
-        const root = {};
+        const rootNode = scene.nodes.find(node => node.parent === undefined);
+        if (!rootNode)
+            return {};
+        const entries = new Map();
         for (const node of scene.nodes) {
-            const path = node.parent ? `${node.parent}/${node.name}` : node.name;
-            const parts = node.parent ? node.parent.split("/").filter(Boolean) : [];
-            let current = root;
-            for (const part of parts) {
-                if (!current[part]) {
-                    current[part] = { _children: {} };
-                }
-                current = current[part]._children;
-            }
-            current[node.name] = {
-                type: node.type,
-                properties: node.properties,
-                _children: {},
-            };
+            const key = node.parent === undefined ? "." : node.parent === "." ? node.name : `${node.parent}/${node.name}`;
+            entries.set(key, { type: node.type, properties: node.properties, _children: {} });
         }
-        return root;
+        for (const node of scene.nodes) {
+            if (node.parent === undefined)
+                continue;
+            const key = node.parent === "." ? node.name : `${node.parent}/${node.name}`;
+            const parent = entries.get(node.parent);
+            if (!parent)
+                throw new Error(`Missing parent: ${node.parent}`);
+            parent._children[node.name] = entries.get(key);
+        }
+        return { [rootNode.name]: entries.get(".") };
     }
     static updateLoadSteps(scene) {
         scene.header.loadSteps =

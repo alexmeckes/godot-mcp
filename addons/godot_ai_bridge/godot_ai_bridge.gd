@@ -11,6 +11,7 @@ var _ws_server: Node
 var _message_handler: RefCounted
 var _debugger_plugin: AIBridgeDebuggerPlugin
 var _port: int = 6550
+const PAIRING_PATH := "res://.godot/godot-ai-bridge.json"
 
 
 func _enter_tree() -> void:
@@ -28,6 +29,10 @@ func _enter_tree() -> void:
 
 	_ws_server = WSServer.new()
 	_ws_server.port = _port
+	_ws_server.pairing_token = _create_pairing_token()
+	if _ws_server.pairing_token.is_empty():
+		push_error("[AI Bridge] Unable to create private pairing credentials; server disabled.")
+		return
 	_ws_server.message_received.connect(_on_message_received)
 	_ws_server.client_connected.connect(_on_client_connected)
 	_ws_server.client_disconnected.connect(_on_client_disconnected)
@@ -52,6 +57,36 @@ func _exit_tree() -> void:
 	_message_handler = null
 
 
+func _create_pairing_token() -> String:
+	var bytes := Crypto.new().generate_random_bytes(32)
+	if bytes.size() != 32:
+		return ""
+	var token := bytes.hex_encode()
+	var absolute_path := ProjectSettings.globalize_path(PAIRING_PATH)
+	var mkdir_error := DirAccess.make_dir_recursive_absolute(absolute_path.get_base_dir())
+	if mkdir_error != OK and mkdir_error != ERR_ALREADY_EXISTS:
+		return ""
+	var directory := DirAccess.open(absolute_path.get_base_dir())
+	if directory == null or directory.is_link(absolute_path.get_file()):
+		return ""
+	# Create an empty file, restrict access, then write the secret. Never log it.
+	var file := FileAccess.open(absolute_path, FileAccess.WRITE)
+	if file == null:
+		return ""
+	# Editor safe-save writes through a temporary file until close(). Restrict
+	# the resulting empty file before reopening it without replacement.
+	file.close()
+	if OS.get_name() != "Windows":
+		if FileAccess.set_unix_permissions(absolute_path, 384) != OK:
+			return ""
+	file = FileAccess.open(absolute_path, FileAccess.READ_WRITE)
+	if file == null:
+		return ""
+	file.store_string(JSON.stringify({"token": token, "port": _port, "version": 1}))
+	file.close()
+	return token
+
+
 func _ensure_runtime_autoload() -> void:
 	var autoload_key := "autoload/%s" % RUNTIME_AUTOLOAD_NAME
 	var existing_value := str(ProjectSettings.get_setting(autoload_key, ""))
@@ -59,6 +94,9 @@ func _ensure_runtime_autoload() -> void:
 
 	if normalized_existing.is_empty():
 		add_autoload_singleton(RUNTIME_AUTOLOAD_NAME, RUNTIME_AUTOLOAD_PATH)
+		# A separately launched runtime reads project.godot immediately.
+		if ProjectSettings.save() != OK:
+			push_error("[AI Bridge] Failed to persist runtime autoload configuration.")
 		return
 
 	if normalized_existing != RUNTIME_AUTOLOAD_PATH:
@@ -121,26 +159,8 @@ class AIBridgeDebuggerPlugin extends EditorDebuggerPlugin:
 			if message == filtered:
 				return false
 
-		match message:
-			"output":
-				_handle_output(data)
-			"error":
-				_handle_error(data)
-			"debug_enter":
-				_handle_debug_enter(data)
-			"stack_dump":
-				_handle_stack_dump(data)
-			"stack_frame_vars":
-				pass
-			"debug_exit":
-				message_handler.log_output("[DEBUG] Resumed execution", "debug", "debugger")
-			_:
-				if data.size() > 0 and not message.begins_with("performance") and not message.begins_with("servers"):
-					message_handler.log_output(
-						"[MSG:%s] %s" % [message, _format_data(data)],
-						"debug",
-						"debugger"
-					)
+		# Ordinary engine output/error/stack packets are consumed by Godot before
+		# plugin capture. MessageHandler reads the configured runtime log instead.
 
 		return false
 
@@ -221,6 +241,7 @@ class AIBridgeDebuggerPlugin extends EditorDebuggerPlugin:
 	func _on_session_started(session_id: int) -> void:
 		_session_runtime_ready[session_id] = false
 		if message_handler:
+			message_handler.begin_runtime_log()
 			message_handler.log_output(
 				"[DEBUG] Game started (session %d)" % session_id,
 				"info",
@@ -235,6 +256,7 @@ class AIBridgeDebuggerPlugin extends EditorDebuggerPlugin:
 		)
 
 		if message_handler:
+			message_handler.end_runtime_log()
 			message_handler.log_output(
 				"[DEBUG] Game stopped (session %d)" % session_id,
 				"info",
@@ -317,69 +339,3 @@ class AIBridgeDebuggerPlugin extends EditorDebuggerPlugin:
 				"error": error_message
 			}
 			_pending_runtime_requests[request_id] = pending
-
-	func _handle_output(data: Array) -> void:
-		for item in data:
-			if item is String:
-				var clean: String = (item as String).strip_edges()
-				if not clean.is_empty():
-					message_handler.log_output(clean, "info", "runtime")
-
-	func _handle_error(data: Array) -> void:
-		if data.size() >= 5:
-			var is_warning: bool = data[0] if data[0] is bool else false
-			var func_name: String = str(data[1]) if data.size() > 1 else ""
-			var file_path: String = str(data[2]) if data.size() > 2 else ""
-			var line_num: int = data[3] if data.size() > 3 and data[3] is int else 0
-			var error_msg: String = str(data[4]) if data.size() > 4 else ""
-
-			var prefix := "[WARN]" if is_warning else "[ERROR]"
-			var location := ""
-			if not file_path.is_empty():
-				location = " @ %s:%d" % [file_path.get_file(), line_num]
-				if not func_name.is_empty():
-					location += " in %s()" % func_name
-
-			message_handler.log_output(
-				"%s%s: %s" % [prefix, location, error_msg],
-				"warning" if is_warning else "error",
-				"runtime"
-			)
-
-			message_handler.log_error({
-				"type": "warning" if is_warning else "error",
-				"file": file_path,
-				"line": line_num,
-				"function": func_name,
-				"message": error_msg
-			})
-		else:
-			message_handler.log_output("[ERROR] %s" % _format_data(data), "error", "runtime")
-
-	func _handle_debug_enter(data: Array) -> void:
-		if data.size() >= 2:
-			var reason: String = str(data[1]) if data.size() > 1 else "unknown"
-			message_handler.log_output("[BREAK] Debugger paused: %s" % reason, "warning", "debugger")
-
-	func _handle_stack_dump(data: Array) -> void:
-		message_handler.log_output("[STACK] Call stack:", "debug", "debugger")
-		for i in range(0, data.size(), 3):
-			if i + 2 < data.size():
-				var file: String = str(data[i])
-				var line: int = data[i + 1] if data[i + 1] is int else 0
-				var func_name: String = str(data[i + 2])
-				message_handler.log_output(
-					"  → %s:%d in %s()" % [file.get_file(), line, func_name],
-					"debug",
-					"debugger"
-				)
-
-	func _format_data(data: Array) -> String:
-		if data.size() == 0:
-			return "(empty)"
-		if data.size() == 1:
-			return str(data[0])
-		var parts: PackedStringArray = []
-		for item in data:
-			parts.append(str(item).left(100))
-		return ", ".join(parts)
