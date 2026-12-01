@@ -756,8 +756,8 @@ async function establishConnection(host: string, port: number, state: ServerStat
       const pairing = JSON.parse(await readFile(pairingPath, "utf8"));
       if (pairing.port !== port) throw new Error("Pairing port does not match the requested editor port.");
       token = pairing.token;
-    } catch {
-      throw new Error("Private bridge pairing credentials are unavailable. Enable the updated Godot AI Bridge in this project first.");
+    } catch (error) {
+      throw new Error(describePairingFileFailure(error, pairingPath, port));
     }
   }
   if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid bridge pairing token.");
@@ -789,7 +789,7 @@ async function establishConnection(host: string, port: number, state: ServerStat
   try {
     await new Promise<void>((resolve, reject) => {
       socket.once("open", resolve);
-      socket.once("error", () => reject(new Error("Godot bridge handshake failed; check pairing credentials.")));
+      socket.once("error", (error) => reject(new Error(describeHandshakeFailure(error, host, port))));
       socket.once("close", () => reject(new Error("Godot bridge closed before initialization.")));
     });
     if (generation !== connectionGeneration || wsConnection !== socket) throw new Error("Connection cancelled");
@@ -803,6 +803,29 @@ async function establishConnection(host: string, port: number, state: ServerStat
     if (wsConnection === socket) { wsConnection = null; state.editorConnected = false; connectionState = null; }
     throw error;
   }
+}
+
+function describePairingFileFailure(error: unknown, pairingPath: string, port: number): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ENOENT") {
+    return `Pairing file not found (${pairingPath}). Open this project in the Godot editor and enable the "Godot AI Bridge" plugin (Project > Project Settings > Plugins); the file is created when the bridge server starts.`;
+  }
+  const reason = error instanceof Error ? error.message : "unknown error";
+  if (reason.startsWith("Pairing port does not match")) {
+    return `The pairing file was written for a different port than ${port}. Connect with the port the editor reports, or restart the plugin to regenerate it.`;
+  }
+  return `Private bridge pairing credentials are unavailable (${reason}). Restart the Godot AI Bridge plugin in this project to regenerate them.`;
+}
+
+function describeHandshakeFailure(error: Error, host: string, port: number): string {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ECONNREFUSED") {
+    return `No Godot editor is listening on ${host}:${port}. Open the project in Godot and make sure the "Godot AI Bridge" plugin is enabled.`;
+  }
+  if (code === "ETIMEDOUT" || /timed out|opening handshake has timed out/i.test(error.message)) {
+    return `Timed out waiting for the Godot bridge on ${host}:${port}. The editor may be busy or blocked by a dialog.`;
+  }
+  return `The Godot bridge on ${host}:${port} rejected the handshake (${error.message}). The pairing token is probably stale: restart the "Godot AI Bridge" plugin (or the editor) and reconnect.`;
 }
 
 function runtimeTimeout({ frames = 0, seconds = 0 }: { frames?: number; seconds?: number }): number {
