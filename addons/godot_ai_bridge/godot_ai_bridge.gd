@@ -29,10 +29,16 @@ func _enter_tree() -> void:
 
 	_ws_server = WSServer.new()
 	_ws_server.port = _port
-	_ws_server.pairing_token = _create_pairing_token()
-	if _ws_server.pairing_token.is_empty():
+	# The token is created in memory and only written to disk once the server
+	# has started. Another Godot process on this project (e.g. --import or a
+	# headless test) cannot bind the port while the editor holds it, and if it
+	# overwrote the pairing file the MCP would keep a token the running editor
+	# does not know ("handshake failed").
+	var token := _create_pairing_token()
+	if token.is_empty():
 		push_error("[AI Bridge] Unable to create private pairing credentials; server disabled.")
 		return
+	_ws_server.pairing_token = token
 	_ws_server.message_received.connect(_on_message_received)
 	_ws_server.client_connected.connect(_on_client_connected)
 	_ws_server.client_disconnected.connect(_on_client_disconnected)
@@ -41,6 +47,10 @@ func _enter_tree() -> void:
 
 	var err = _ws_server.start()
 	if err == OK:
+		if not _save_pairing_token(token):
+			push_error("[AI Bridge] Unable to store private pairing credentials; server disabled.")
+			_ws_server.stop()
+			return
 		print("[AI Bridge] Server started on port ", _port)
 	else:
 		push_error("[AI Bridge] Failed to start server: " + str(err))
@@ -61,30 +71,35 @@ func _create_pairing_token() -> String:
 	var bytes := Crypto.new().generate_random_bytes(32)
 	if bytes.size() != 32:
 		return ""
-	var token := bytes.hex_encode()
+	return bytes.hex_encode()
+
+
+# Writes the token to .godot/godot-ai-bridge.json (read by the MCP). Only called
+# by the process that actually owns the running server.
+func _save_pairing_token(token: String) -> bool:
 	var absolute_path := ProjectSettings.globalize_path(PAIRING_PATH)
 	var mkdir_error := DirAccess.make_dir_recursive_absolute(absolute_path.get_base_dir())
 	if mkdir_error != OK and mkdir_error != ERR_ALREADY_EXISTS:
-		return ""
+		return false
 	var directory := DirAccess.open(absolute_path.get_base_dir())
 	if directory == null or directory.is_link(absolute_path.get_file()):
-		return ""
+		return false
 	# Create an empty file, restrict access, then write the secret. Never log it.
 	var file := FileAccess.open(absolute_path, FileAccess.WRITE)
 	if file == null:
-		return ""
+		return false
 	# Editor safe-save writes through a temporary file until close(). Restrict
 	# the resulting empty file before reopening it without replacement.
 	file.close()
 	if OS.get_name() != "Windows":
 		if FileAccess.set_unix_permissions(absolute_path, 384) != OK:
-			return ""
+			return false
 	file = FileAccess.open(absolute_path, FileAccess.READ_WRITE)
 	if file == null:
-		return ""
+		return false
 	file.store_string(JSON.stringify({"token": token, "port": _port, "version": 1}))
 	file.close()
-	return token
+	return true
 
 
 func _ensure_runtime_autoload() -> void:
