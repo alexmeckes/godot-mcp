@@ -45,7 +45,9 @@ afterEach(async () => {
 describe("paired editor connection lifecycle", () => {
   it("requires private pairing credentials before opening a socket", async () => {
     await rm(join(project, ".godot", "godot-ai-bridge.json"));
-    expect(await call("godot_connect")).toMatchObject({ success: false });
+    const result = await call("godot_connect");
+    expect(result).toMatchObject({ success: false });
+    expect(JSON.stringify(result)).toMatch(/Pairing file not found/);
     expect(connections).toBe(0);
   });
 
@@ -60,6 +62,7 @@ describe("paired editor connection lifecycle", () => {
     const result = await call("godot_connect", { token: wrong });
     expect(result.success).toBe(false);
     expect(JSON.stringify(result)).not.toContain(wrong);
+    expect(JSON.stringify(result)).toMatch(/rejected the handshake|stale/);
     expect(await call("godot_connection_status")).toMatchObject({ connected: false });
   });
 
