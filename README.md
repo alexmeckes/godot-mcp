@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **101 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -54,7 +54,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 101 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +161,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 101 Tools
 
 ### Scene Tools (8 tools)
 
@@ -219,12 +219,14 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 
 **Theme Presets**: fantasy, sci-fi, minimal, retro, horror, mobile
 
-### Resource Tools (3 tools)
+### Resource Tools (5 tools)
 
 | Tool | Description |
 |------|-------------|
-| `godot_read_resource` | Read a .tres resource file as structured data |
+| `godot_read_resource` | Read a .tres resource file as structured data (ext/sub resources and parsed values included) |
 | `godot_write_resource` | Create or update a resource file |
+| `godot_modify_resource` | Edit properties of a .tres main resource or sub_resource in place; add/remove ext_resources |
+| `godot_check_references` | Read-only scan for broken res:// paths and unresolved uid:// references in .tscn/.tres/.gd |
 | `godot_list_resources` | List all .tres files in project |
 
 ### Animation Tools (8 tools)
