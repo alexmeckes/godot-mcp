@@ -5,6 +5,14 @@
 import { z } from "zod";
 import * as fs from "../utils/project-fs.js";
 import { TscnParser } from "../parsers/tscn-parser.js";
+import {
+  analyzeTres,
+  editTres,
+  generateExtResourceId,
+  parseTresDocument,
+  toGodotLiteral,
+} from "../parsers/tres-document.js";
+import { checkReferences } from "../utils/reference-check.js";
 import * as path from "path";
 import type { ToolHandler, ServerState } from "../index.js";
 import {
@@ -20,7 +28,7 @@ export function registerResourceTools(
   // Read a resource file
   tools.set("godot_read_resource", {
     description:
-      "Read a Godot resource file (.tres) and return its content as structured data.",
+      "Read a Godot resource file (.tres) and return its content as structured data: the raw text, the legacy `parsed` map, and a deep view with `extResources`, `subResources` (id, type, properties) and the main `properties` with Godot values parsed to JSON (Vector2/Color/ExtResource/SubResource/typed arrays/dictionaries; unknown literals stay as { _type: \"Raw\", value }).",
     inputSchema: z.object({
       path: z.string().describe("Path to the resource file"),
     }),
@@ -30,12 +38,117 @@ export function registerResourceTools(
 
       const content = await fs.readFile(fullPath, "utf-8");
       const parsed = parseTres(content);
+      const deep = analyzeTres(content);
 
       return {
         path: resPath,
         content,
         parsed,
+        resourceType: deep.resourceType,
+        header: deep.header,
+        extResources: deep.extResources,
+        subResources: deep.subResources,
+        properties: deep.properties,
+        rawProperties: deep.rawProperties,
       };
+    },
+  });
+
+  // Edit an existing resource in place
+  tools.set("godot_modify_resource", {
+    description:
+      "Edit an existing .tres in place without rewriting the rest of the file (ext/sub resources, uid, comments and ordering are preserved). " +
+      "Set or remove properties on the main [resource] section or on one sub_resource (by id), and optionally add/remove ext_resource entries. " +
+      "Values: JSON numbers/booleans/null are written as-is; JSON objects/arrays are serialized to Godot syntax; a string is written verbatim when it is a Godot literal " +
+      "(Vector2(1, 2), Color(1, 0, 0, 1), ExtResource(\"1_abc\"), SubResource(\"X_1\"), Array[int]([1, 2]), [1, 2], {\"a\": 1}, a number, true/false/null, or an already quoted \"text\"), " +
+      "otherwise it is written as a quoted Godot string. To force a literal-looking text to be a string, pass it already quoted with escaped quotes. " +
+      "load_steps is only updated if the file already declares it (Godot 4.4+ no longer writes it).",
+    inputSchema: z.object({
+      path: z.string().describe("Path to the .tres file"),
+      subResource: z
+        .string()
+        .optional()
+        .describe("Id of the [sub_resource] to edit; omit to edit the main [resource]"),
+      set: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Properties to set (updated in place, or appended if missing)"),
+      remove: z.array(z.string()).optional().describe("Property names to remove"),
+      addExtResources: z
+        .array(
+          z.object({
+            type: z.string(),
+            path: z.string().describe("res:// path of the external resource"),
+            id: z.string().optional().describe("Id to use; generated (e.g. 3_ab12c) if omitted"),
+            uid: z.string().optional().describe("Optional uid://... of the target"),
+          })
+        )
+        .optional()
+        .describe("ext_resource entries to add"),
+      removeExtResources: z
+        .array(z.string())
+        .optional()
+        .describe("ext_resource ids to remove (fails if still referenced afterwards)"),
+    }),
+    handler: async (args) => {
+      const input = args as {
+        path: string;
+        subResource?: string;
+        set?: Record<string, unknown>;
+        remove?: string[];
+        addExtResources?: Array<{ type: string; path: string; id?: string; uid?: string }>;
+        removeExtResources?: string[];
+      };
+      const fullPath = resolveProjectPath(input.path, state.projectPath);
+      const content = await fs.readFile(fullPath, "utf-8");
+
+      const set: Record<string, string> = {};
+      for (const [key, value] of Object.entries(input.set ?? {})) {
+        set[key] = toGodotLiteral(value, (v) => TscnParser.serializeValue(v, false, false));
+      }
+      const existingIds = parseTresDocument(content)
+        .sections.filter((s) => s.kind === "ext_resource")
+        .map((s) => s.attrs.id);
+      const addExt: Array<{ type: string; path: string; id: string; uid?: string }> = [];
+      for (const ext of input.addExtResources ?? []) {
+        const id = ext.id ?? generateExtResourceId([...existingIds, ...addExt.map((e) => e.id)]);
+        addExt.push({ type: ext.type, path: ext.path, id, uid: ext.uid });
+      }
+
+      const result = editTres(content, {
+        subResource: input.subResource,
+        set,
+        remove: input.remove,
+        addExtResources: addExt,
+        removeExtResources: input.removeExtResources,
+      });
+      if (result.content !== content) await fs.writeFile(fullPath, result.content, "utf-8");
+
+      return {
+        success: true,
+        path: input.path,
+        changes: result.changed,
+        addedExtResources: addExt.map((e) => ({ id: e.id, path: e.path })),
+        ...(result.loadStepsUpdated ? { loadSteps: result.loadStepsUpdated } : {}),
+      };
+    },
+  });
+
+  // Scan the project for broken resource references
+  tools.set("godot_check_references", {
+    description:
+      "Read-only scan for broken references: ext_resource path/uid entries in .tscn/.tres (and preload/load literals in .gd) whose res:// target does not exist or whose uid:// cannot be resolved. " +
+      "UIDs are resolved from *.uid files, .import files and uid= headers of .tscn/.tres. Also reports path/uid mismatches. Returns issues as { file, line, reference, kind, reason }.",
+    inputSchema: z.object({
+      directory: z.string().optional().describe("Only scan files under this directory (uids are still resolved project-wide)"),
+      includeScripts: z.boolean().default(true).describe("Also scan .gd files for preload/load literals"),
+    }),
+    handler: async (args) => {
+      const { directory, includeScripts } = args as { directory?: string; includeScripts?: boolean };
+      if (directory) resolveProjectDirectory(directory, state.projectPath);
+      const root = resolveProjectDirectory(undefined, state.projectPath);
+      const result = await checkReferences(root, { directory, includeScripts });
+      return { ...result, count: result.issues.length };
     },
   });
 

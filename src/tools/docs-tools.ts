@@ -520,6 +520,8 @@ const TOOL_GUIDE = {
       tools: {
         godot_read_resource: "Read a resource file",
         godot_write_resource: "Create or overwrite a resource",
+        godot_modify_resource: "Edit properties/sub-resources of an existing .tres in place",
+        godot_check_references: "Find broken res:// paths and unresolved uid:// references",
         godot_list_resources: "Find all .tres files",
       },
       whenToUse: [
@@ -865,8 +867,8 @@ const COVERAGE_GUIDE = {
       subsystem: "Resources/data",
       coverage: "partial",
       priority: "high",
-      tools: ["godot_read_resource", "godot_write_resource", "godot_list_resources"],
-      gaps: ["Deep typed resource editing", ".res support", "Reference integrity checks"],
+      tools: ["godot_read_resource", "godot_write_resource", "godot_modify_resource", "godot_check_references", "godot_list_resources"],
+      gaps: [".res (binary) support", "Typed dictionary/array editing helpers"],
     },
     {
       subsystem: "Tilemap/procedural generation",
