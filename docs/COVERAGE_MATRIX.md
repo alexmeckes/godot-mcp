@@ -27,7 +27,7 @@
 | Physics tuning workflows | `Missing` | None | Collision layer/mask matrix, shape presets, rigid/character tuning helpers | `Medium` |
 | Asset import pipeline | `Missing` | None | Reimport settings, texture/audio import presets, UID dependency audits | `Medium` |
 | Export/deployment | `Missing` | None | Export preset creation, platform-specific options, build validation | `Medium` |
-| Multiplayer/networking | `Missing` | None | ENet/WebSocket setup, authority patterns, replication helpers | `Low` |
+| Multiplayer/networking | `Partial` | `godot_generate_network_manager`, `godot_generate_multiplayer_player` | RPC/event helper generation, lobby/matchmaking, dedicated-server export presets | `Low` |
 
 ## Prioritized Roadmap
 ### Phase 1 (Highest Impact)

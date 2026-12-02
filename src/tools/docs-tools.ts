@@ -413,7 +413,7 @@ interface ClassDoc {
 
 // Tool guide for helping select the right tool
 const TOOL_GUIDE = {
-  overview: `Godot MCP provides 90 tools across 13 categories. This guide helps you choose the right tool for your task.`,
+  overview: `Godot MCP provides 101 tools across 14 categories. This guide helps you choose the right tool for your task.`,
 
   categories: {
     scenes: {
@@ -636,6 +636,22 @@ const TOOL_GUIDE = {
         "Bootstrapping scene-level navigation setup",
         "Standardizing agent parameters across multiple scenes",
         "Automating link/region scaffolding before navmesh baking",
+      ],
+    },
+
+    multiplayer: {
+      description:
+        "Scaffold multiplayer networking: NetworkManager autoload and replicated players",
+      tools: {
+        godot_generate_network_manager:
+          "Generate a NetworkManager script (ENet or WebSocket) with host/join/leave, connection signals and peer tracking; optionally register it as an autoload",
+        godot_generate_multiplayer_player:
+          "Generate a player scene/script with MultiplayerSynchronizer replication and authority handling, plus an optional spawn-root scene with MultiplayerSpawner",
+      },
+      whenToUse: [
+        "Bootstrapping a client/server or listen-server game",
+        "Replicating player position/state with per-peer authority",
+        "Adding a spawn root that creates a player per connected peer",
       ],
     },
 
@@ -964,10 +980,16 @@ const COVERAGE_GUIDE = {
     },
     {
       subsystem: "Multiplayer/networking",
-      coverage: "missing",
+      coverage: "partial",
       priority: "low",
-      tools: [],
-      gaps: ["Replication scaffolds", "Authority/peer setup helpers"],
+      tools: [
+        "godot_generate_network_manager",
+        "godot_generate_multiplayer_player",
+      ],
+      gaps: [
+        "RPC/event helper generation",
+        "Lobby/matchmaking and dedicated-server export presets",
+      ],
     },
   ],
   roadmap: {
@@ -984,7 +1006,7 @@ const COVERAGE_GUIDE = {
     ],
     phase_3_advanced_release: [
       "Export/deployment tools",
-      "Multiplayer scaffolding",
+      "Multiplayer replication utilities beyond the initial scaffolds",
       "Advanced project-wide refactor/lint tools",
     ],
   },
