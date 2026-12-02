@@ -70,7 +70,7 @@ try {
   await cp(join(root, "addons"), join(project, "addons"), { recursive: true });
   const pluginPath = join(project, "addons/godot_ai_bridge/godot_ai_bridge.gd");
   await writeFile(pluginPath, (await readFile(pluginPath, "utf8")).replace("var _port: int = 6550", `var _port: int = ${port}`));
-  await writeFile(join(project, "project.godot"), `[application]\nconfig/name="BridgeRegression"\n[editor_plugins]\nenabled=PackedStringArray("res://addons/godot_ai_bridge/plugin.cfg")\n[debug]\nfile_logging/enable_logging=true\nfile_logging/log_path="res://runtime.log"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n`);
+  await writeFile(join(project, "project.godot"), `[application]\nconfig/name="BridgeRegression"\n[editor_plugins]\nenabled=PackedStringArray("res://addons/godot_ai_bridge/plugin.cfg")\n[debug]\nfile_logging/enable_file_logging=true\nfile_logging/enable_logging=true\nfile_logging/log_path="res://runtime.log"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n`);
   await writeFile(join(project, "main.tscn"), '[gd_scene format=3]\n[node name="Main" type="Node"]\n[node name="Branch" type="Node" parent="."]\n[node name="Leaf" type="Node" parent="Branch"]\n[node name="Last" type="Node" parent="."]\n');
   await writeFile(join(project, "runtime_probe.gd"), 'extends Node\nfunc _ready():\n\tawait get_tree().create_timer(0.5).timeout\n\tprint("BRIDGE_OUTPUT_SENTINEL")\n\tpush_warning("BRIDGE_WARNING_SENTINEL")\n\tpush_error("BRIDGE_ERROR_SENTINEL")\n');
   await writeFile(join(project, "runtime_probe.tscn"), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://runtime_probe.gd" id="1"]\n[node name="RuntimeProbe" type="Node"]\nscript=ExtResource("1")\n');
@@ -118,7 +118,7 @@ try {
   assert.ok(errors.errors.some(entry => entry.source === "log_file" && entry.message.includes("BRIDGE_ERROR_SENTINEL")));
   assert.equal(output.capture.source, "log_file");
   assert.equal(output.capture.available, true);
-  await execute('ProjectSettings.set_setting("debug/file_logging/enable_logging", false)\nProjectSettings.set_setting("debug/file_logging/enable_logging.pc", false)\nreturn true');
+  await execute('for key in ["enable_file_logging", "enable_logging"]:\n\tif ProjectSettings.has_setting("debug/file_logging/" + key):\n\t\tProjectSettings.set_setting("debug/file_logging/" + key, false)\n\t\tProjectSettings.set_setting("debug/file_logging/" + key + ".pc", false)\nreturn true');
   assert.equal((await rpc(socket, "info.output")).capture.available, false);
   await tools.get("godot_disconnect").handler({});
   assert.equal((await tools.get("godot_connect").handler({})).success, true);

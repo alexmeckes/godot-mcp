@@ -844,16 +844,49 @@ func end_runtime_log() -> void:
 	_runtime_log_active = false
 
 
+func _file_logging_setting_key() -> String:
+	# Newer Godot versions name the setting "enable_file_logging"; older ones use "enable_logging".
+	if ProjectSettings.has_setting("debug/file_logging/enable_file_logging"):
+		return "debug/file_logging/enable_file_logging"
+	return "debug/file_logging/enable_logging"
+
+
+func _is_file_logging_enabled(setting_key: String) -> bool:
+	var value: Variant = ProjectSettings.get_setting_with_override(setting_key)
+	return value != null and bool(value)
+
+
 func _runtime_capture_status() -> Dictionary:
-	var logging_enabled := bool(ProjectSettings.get_setting_with_override("debug/file_logging/enable_logging"))
+	var setting_key := _file_logging_setting_key()
+	var logging_enabled := _is_file_logging_enabled(setting_key)
 	var log_info := _resolve_latest_log_file_path()
 	var available := logging_enabled and not log_info.has("error")
-	return {
+	var capture := {
 		"source": "log_file", "active": _runtime_log_active,
 		"available": available,
-		"message": "Runtime output is read from the configured log file; debugger stack capture is unavailable." if available else "Runtime log capture unavailable. Enable debug/file_logging/enable_logging and check debug/file_logging/log_path.",
+		"message": "Runtime output is read from the configured log file; debugger stack capture is unavailable.",
 		"log_file": log_info.get("path", "")
 	}
+	if available:
+		return capture
+	# Unavailable: explain how to fix it. Logging is never enabled automatically.
+	if logging_enabled:
+		capture["message"] = "Runtime log capture unavailable: file logging is enabled but the log file could not be found or read (%s). Check debug/file_logging/log_path, then restart the editor and the running game." % str(log_info.get("error", "unknown error"))
+	else:
+		capture["message"] = "Runtime log capture unavailable: file logging is disabled or the log file cannot be found. Enable it in Project Settings > Debug > File Logging > Enable File Logging (%s), check debug/file_logging/log_path, then restart the editor and the running game." % setting_key
+	capture["hint"] = {
+		"setting": setting_key,
+		"log_path_setting": "debug/file_logging/log_path",
+		"enabled": logging_enabled,
+		"steps": [
+			"Open Project > Project Settings (enable Advanced Settings).",
+			"Go to Debug > File Logging and turn on Enable File Logging.",
+			"Verify Log Path (default user://logs/godot.log).",
+			"Restart the Godot editor and re-run the game."
+		],
+		"requires_restart": true
+	}
+	return capture
 
 
 func _ingest_runtime_log() -> void:
@@ -981,6 +1014,29 @@ func _resolve_latest_log_file_path() -> Dictionary:
 	return {"path": log_path}
 
 
+func _read_log_text(log_path: String) -> Dictionary:
+	# Single entry point for reading the log. On Windows the running game keeps the
+	# log open with a sharing mode that makes FileAccess.open() fail (ERR_FILE_CANT_OPEN),
+	# so fall back to a shared-read via PowerShell. The file is returned as base64 so the
+	# console code page cannot mangle UTF-8 text, and the path is passed through the
+	# environment so spaces and non-ASCII characters need no quoting.
+	var file := FileAccess.open(log_path, FileAccess.READ)
+	if file:
+		var content := file.get_as_text()
+		file.close()
+		return {"text": content}
+	var open_error := FileAccess.get_open_error()
+	if OS.get_name() != "Windows":
+		return {"error": "Cannot read log file: %s (error %d)" % [log_path, open_error]}
+	OS.set_environment("GODOT_AI_LOG_PATH", log_path.replace("/", "\\"))
+	var script := "$s=[IO.File]::Open($env:GODOT_AI_LOG_PATH,'Open','Read','ReadWrite,Delete');try{$m=New-Object IO.MemoryStream;$s.CopyTo($m);[Convert]::ToBase64String($m.ToArray())}finally{$s.Close()}"
+	var output: Array = []
+	var exit_code := OS.execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], output, true)
+	if exit_code != 0 or output.is_empty():
+		return {"error": "Cannot read log file: %s (FileAccess error %d; shared-read fallback exit code %d)" % [log_path, open_error, exit_code]}
+	return {"text": Marshalls.base64_to_raw(str(output[0]).strip_edges()).get_string_from_utf8()}
+
+
 func _scan_recent_log_entries(
 	lines: int,
 	filter_level: String,
@@ -992,12 +1048,10 @@ func _scan_recent_log_entries(
 		return {"error": log_info["error"]}
 
 	var log_path: String = str(log_info.get("path", ""))
-	var file := FileAccess.open(log_path, FileAccess.READ)
-	if not file:
-		return {"error": "Cannot read log file: " + log_path}
-
-	var content := file.get_as_text()
-	file.close()
+	var read_result := _read_log_text(log_path)
+	if read_result.has("error"):
+		return {"error": read_result["error"]}
+	var content: String = str(read_result.get("text", ""))
 
 	var all_lines := content.replace("\r", "").split("\n")
 	# split() includes the unfinished final line (empty after a trailing newline).

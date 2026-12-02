@@ -381,9 +381,11 @@ to loopback; a local tunnel can use the optional explicit `token` argument.
 
 Runtime prints, warnings, and errors are read from the active project's
 `debug/file_logging/log_path` while a debug session runs. Enable
-`debug/file_logging/enable_logging` to use this capture. Responses label these
+`debug/file_logging/enable_file_logging` (`enable_logging` in older Godot) to use this capture. Responses label these
 entries `source: "log_file"` and include `capture` availability/status metadata;
-disabled or unavailable logging is reported explicitly. These are log entries,
+disabled or unavailable logging is reported explicitly, with an actionable
+`capture.hint` (setting names, steps, restart requirement) that is present only
+when capture is unavailable. These are log entries,
 not structured engine stack traces. Incremental reads advance past completed
 lines only.
 
