@@ -10,6 +10,7 @@ import { registerUIComponentTools } from "./ui-component-tools.js";
 import { registerUIThemeTools } from "./ui-theme-tools.js";
 import { registerScriptTools } from "./script-tools.js";
 import { registerNavigationTools } from "./navigation-tools.js";
+import { registerShaderTools } from "./shader-tools.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -23,7 +24,7 @@ async function fixture() {
   const tools = new Map<string, ToolHandler>();
   const state: ServerState = { projectPath: root, editorConnected: false, editorPort: 6550 };
   for (const register of [registerAudioTools, registerInputTools, registerUIComponentTools,
-    registerUIThemeTools, registerScriptTools, registerNavigationTools]) register(tools, state);
+    registerUIThemeTools, registerScriptTools, registerNavigationTools, registerShaderTools]) register(tools, state);
   return {
     root,
     async call(name: string, args: unknown): Promise<any> {
@@ -206,6 +207,19 @@ bus/2/name = &"Music" bus/2/send = &"RemoveMe" bus/2/metadata/unknown = 42
   });
 });
 
+it("generates a functional canvas_item custom shader without TODO placeholders", async () => {
+  const f = await fixture();
+  const { generatedShader } = await f.call("godot_generate_shader", { description: "simple sprite effect", shaderType: "canvas_item" });
+  expect(generatedShader).not.toContain("TODO");
+  expect(generatedShader).toContain("uniform vec4 tint_color : source_color");
+  expect(generatedShader).toContain("uniform float intensity");
+  expect(generatedShader).toContain("mix(tex_color.rgb");
+  // Keyword-driven uniforms must not duplicate the always-declared ones.
+  const keyword = await f.call("godot_generate_shader", { description: "tint color with intensity", shaderType: "canvas_item" });
+  expect(keyword.generatedShader.match(/uniform vec4 tint_color/g)).toHaveLength(1);
+  expect(keyword.generatedShader.match(/uniform float intensity/g)).toHaveLength(1);
+});
+
 const godot = process.env.GODOT_BIN || "godot";
 const hasGodot = spawnSync(godot, ["--version"], { encoding: "utf8", timeout: 10000 }).status === 0;
 it.skipIf(!hasGodot)("loads generated output and preserved audio/input state in Godot", async () => {
@@ -222,6 +236,12 @@ it.skipIf(!hasGodot)("loads generated output and preserved audio/input state in 
   await f.call("godot_ui_create_stylebox", { path: "transparent.tres", bg_color: { r: 0, g: 0, b: 0, a: 0 }, content_margins: 0 });
   const inferred = await f.call("godot_generate_script", { description: "player movement" });
   await f.write("inferred.gd", inferred.generatedScript);
+  const shaderPaths: string[] = [];
+  for (const [i, description] of ["simple sprite effect", "tint color with intensity, speed and noise texture"].entries()) {
+    const { generatedShader } = await f.call("godot_generate_shader", { description, shaderType: "canvas_item" });
+    await f.write(`generated_${i}.gdshader`, generatedShader);
+    shaderPaths.push(`res://generated_${i}.gdshader`);
+  }
   const scripts: string[] = ["res://inferred.gd"];
   for (const base of ["Node2D", "Node3D", "Control", "CharacterBody2D", "CharacterBody3D"]) {
     const { generatedScript } = await f.call("godot_generate_script", { description: "player movement and jump", extends: base });

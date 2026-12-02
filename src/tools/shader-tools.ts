@@ -255,12 +255,10 @@ function generateShader(
   const descLower = description.toLowerCase();
 
   if (shaderType === "canvas_item") {
-    if (descLower.includes("color") || descLower.includes("tint")) {
-      lines.push("uniform vec4 tint_color : source_color = vec4(1.0);");
-    }
-    if (descLower.includes("intensity") || descLower.includes("strength")) {
-      lines.push("uniform float intensity : hint_range(0.0, 1.0) = 0.5;");
-    }
+    // The default effect body mixes the texture toward tint_color by intensity,
+    // so both uniforms are always declared.
+    lines.push("uniform vec4 tint_color : source_color = vec4(1.0);");
+    lines.push("uniform float intensity : hint_range(0.0, 1.0) = 0.5;");
     if (descLower.includes("texture") || descLower.includes("noise")) {
       lines.push("uniform sampler2D effect_texture : hint_default_white;");
     }
@@ -271,8 +269,8 @@ function generateShader(
     lines.push("");
     lines.push("void fragment() {");
     lines.push("\tvec4 tex_color = texture(TEXTURE, UV);");
-    lines.push("\t// TODO: Implement effect");
-    lines.push("\tCOLOR = tex_color;");
+    lines.push("\tvec3 tinted = mix(tex_color.rgb, tex_color.rgb * tint_color.rgb, intensity);");
+    lines.push("\tCOLOR = vec4(tinted, tex_color.a);");
     lines.push("}");
   } else if (shaderType === "spatial") {
     lines.push("uniform vec4 albedo_color : source_color = vec4(1.0);");
