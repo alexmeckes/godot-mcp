@@ -20,6 +20,7 @@ import { registerEditorTools, disposeEditorConnection } from "./tools/editor-too
 import { FileToolRegistry } from "./utils/tool-registry.js";
 import { registerShaderTools } from "./tools/shader-tools.js";
 import { registerResourceTools } from "./tools/resource-tools.js";
+import { registerTileSetTools } from "./tools/tileset-tools.js";
 import { registerDocsTools } from "./tools/docs-tools.js";
 import { registerUIThemeTools } from "./tools/ui-theme-tools.js";
 import { registerUIComponentTools } from "./tools/ui-component-tools.js";
@@ -74,6 +75,7 @@ registerScriptTools(tools, state);
 registerEditorTools(tools, state);
 registerShaderTools(tools, state);
 registerResourceTools(tools, state);
+registerTileSetTools(tools, state);
 registerAnimationTools(tools, state);
 registerInputTools(tools, state);
 registerAudioTools(tools, state);

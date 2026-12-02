@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **103 tools** across 14 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -21,6 +21,7 @@ It exposes **99 tools** across 13 categories for scene manipulation, script gene
 - **Script Tools**: Generate and analyze GDScript files
 - **Shader Tools**: Create shaders with 11 preset effects (dissolve, outline, hologram, etc.)
 - **Resource Tools**: Manage `.tres` resource files
+- **TileSet Tools**: Author TileSets (atlas sources, collision) and paint TileMapLayers
 - **Animation Tools**: Create and edit animation clips, keyframes, and scene animation setup
 - **Input Tools**: Manage `InputMap` actions/bindings and apply control presets
 - **Audio Tools**: Create bus layouts and configure `AudioStreamPlayer` nodes
@@ -54,7 +55,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 103 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +162,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 103 Tools
 
 ### Scene Tools (8 tools)
 
@@ -226,6 +227,15 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_read_resource` | Read a .tres resource file as structured data |
 | `godot_write_resource` | Create or update a resource file |
 | `godot_list_resources` | List all .tres files in project |
+
+### TileSet Tools (4 tools)
+
+| Tool | Description |
+|------|-------------|
+| `godot_create_tileset` | Create a TileSet .tres with atlas sources (tiles `"all"` or listed), physics layers, terrain sets, custom data layers |
+| `godot_read_tileset` | Read tile size, sources, tile coordinates, collision polygons and layers |
+| `godot_modify_tileset` | Add/remove atlas sources and tiles; set or clear full-tile collision polygons |
+| `godot_write_tilemap_layer` | Paint a TileMapLayer's `tile_map_data` in a .tscn from a 0/1 pattern |
 
 ### Animation Tools (8 tools)
 

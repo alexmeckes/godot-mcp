@@ -529,6 +529,20 @@ const TOOL_GUIDE = {
       ],
     },
 
+    tilesets: {
+      description: "Author TileSet resources and paint TileMapLayer data (file-based, no editor needed)",
+      tools: {
+        godot_create_tileset: "Create a TileSet .tres with atlas sources, physics layers, terrains, custom data",
+        godot_read_tileset: "Read a TileSet: tile size, sources, tiles, collision polygons, layers",
+        godot_modify_tileset: "Add/remove atlas sources and tiles, set full-tile collision polygons",
+        godot_write_tilemap_layer: "Paint a TileMapLayer's tile_map_data from a 0/1 pattern",
+      },
+      whenToUse: [
+        "Turning a spritesheet into a TileSet with collision",
+        "Filling a TileMapLayer from godot_generate_tilemap_pattern output",
+      ],
+    },
+
     animation: {
       description:
         "Create and edit animation clips plus AnimationPlayer/AnimationTree scene setup",
@@ -876,8 +890,12 @@ const COVERAGE_GUIDE = {
         "godot_generate_dungeon",
         "godot_generate_tilemap_pattern",
         "godot_generate_wave_config",
+        "godot_create_tileset",
+        "godot_read_tileset",
+        "godot_modify_tileset",
+        "godot_write_tilemap_layer",
       ],
-      gaps: ["TileSet authoring", "Navigation integration", "Runtime placement helpers"],
+      gaps: ["Terrain peering-bit authoring", "Navigation integration", "Runtime placement helpers"],
     },
     {
       subsystem: "Animation system",
