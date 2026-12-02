@@ -21,7 +21,7 @@ const MUTATING_TOOL_KEYWORDS = [
 
 export function isMutatingToolName(toolName: string): boolean {
   return (
-    (toolName.startsWith("godot_runtime_") && toolName !== "godot_runtime_status") ||
+    (toolName.startsWith("godot_runtime_") && toolName !== "godot_runtime_status" && toolName !== "godot_runtime_get_scene") ||
     MUTATING_TOOL_KEYWORDS.some((keyword) => toolName.includes(keyword)) ||
     toolName === "godot_connect" ||
     toolName === "godot_disconnect" ||

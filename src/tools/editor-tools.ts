@@ -527,6 +527,42 @@ export function registerEditorTools(
     },
   });
 
+  tools.set("godot_runtime_get_scene", {
+    description:
+      "Get the current scene path and root node name/class of the running game.",
+    inputSchema: z.object({}),
+    handler: async () => {
+      ensureConnected();
+      const result = await sendRequest("runtime.get_scene", {});
+      return result;
+    },
+  });
+
+  tools.set("godot_runtime_change_scene", {
+    description:
+      "Switch the running game to another scene (get_tree().change_scene_to_file) and wait until it is current. Returns the previous and current scene paths and the new root node name.",
+    inputSchema: z.object({
+      scenePath: z
+        .string()
+        .regex(/^res:\/\/.+\.(tscn|scn)$/i, "scenePath must be a res:// path ending in .tscn or .scn")
+        .describe("res:// path of the scene to load in the running game"),
+      waitFrames: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(3600)
+        .optional()
+        .describe("Minimum number of process frames to wait for the switch (default: 1, maximum 3600)"),
+    }),
+    handler: async (args) => {
+      ensureConnected();
+      const { scenePath, waitFrames } = args as { scenePath: string; waitFrames?: number };
+
+      const result = await sendRequest("runtime.change_scene", { scenePath, waitFrames }, runtimeTimeout({ frames: waitFrames }));
+      return result;
+    },
+  });
+
   tools.set("godot_runtime_press_action", {
     description:
       "Press and hold an InputMap action in the running game until a matching release call.",

@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **101 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -54,7 +54,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 101 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +161,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 101 Tools
 
 ### Scene Tools (8 tools)
 
@@ -295,7 +295,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_search_docs` | Search documentation by keyword |
 | `godot_list_documented_classes` | List all documented classes by category |
 
-### Editor Tools (27 tools - Requires Plugin)
+### Editor Tools (29 tools - Requires Plugin)
 
 | Tool | Description |
 |------|-------------|
@@ -318,6 +318,8 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_editor_get_project_info` | Get project name, path, Godot version |
 | `godot_runtime_status` | Get runtime harness status from the running game |
 | `godot_runtime_wait` | Wait for frames or seconds inside the running game (defaults to one frame) |
+| `godot_runtime_get_scene` | Get the running game's current scene path and root node name/class |
+| `godot_runtime_change_scene` | Switch the running game to another `res://` scene and wait until it is current |
 | `godot_runtime_press_action` | Press and hold an InputMap action |
 | `godot_runtime_release_action` | Release a pressed InputMap action |
 | `godot_runtime_tap_action` | Tap an InputMap action for a few frames |
@@ -425,6 +427,8 @@ The plugin responds to these JSON-RPC methods:
 | `editor.select_node` | Select a node in the scene tree |
 | `runtime.status` | Get runtime harness status and viewport metadata |
 | `runtime.wait` | Wait for frames or seconds in the running game (defaults to one frame when omitted) |
+| `runtime.get_scene` | Get the running game's current scene path and root node name/class |
+| `runtime.change_scene` | Change the running game's scene to a `res://` .tscn/.scn path and wait for it |
 | `runtime.press_action` | Press and hold an InputMap action |
 | `runtime.release_action` | Release a pressed InputMap action |
 | `runtime.tap_action` | Tap an InputMap action |

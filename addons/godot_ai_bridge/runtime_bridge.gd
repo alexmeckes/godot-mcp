@@ -66,6 +66,10 @@ func _process_request_async(request_id: int, method: String, params: Dictionary)
 			response = {"success": true, "result": await _handle_type_text(params)}
 		"capture_screenshot":
 			response = await _handle_capture_screenshot(params)
+		"get_scene":
+			response = {"success": true, "result": _build_scene_payload()}
+		"change_scene":
+			response = await _handle_change_scene(params)
 		_:
 			response = {
 				"success": false,
@@ -92,6 +96,57 @@ func _handle_wait(params: Dictionary) -> Dictionary:
 		"frames": frames,
 		"seconds": seconds
 	}
+
+
+func _build_scene_payload() -> Dictionary:
+	var current_scene := get_tree().current_scene
+	return {
+		"scene_path": current_scene.scene_file_path if current_scene else "",
+		"root_name": str(current_scene.name) if current_scene else "",
+		"root_class": current_scene.get_class() if current_scene else ""
+	}
+
+
+func _handle_change_scene(params: Dictionary) -> Dictionary:
+	var scene_path := str(params.get("scenePath", "")).strip_edges()
+	var lowered := scene_path.to_lower()
+	if not scene_path.begins_with("res://") or not (lowered.ends_with(".tscn") or lowered.ends_with(".scn")):
+		return {"success": false, "error": "scenePath must be a res:// path ending in .tscn or .scn."}
+	if not ResourceLoader.exists(scene_path):
+		return {"success": false, "error": "Scene does not exist in the running game: " + scene_path}
+
+	var tree := get_tree()
+	var previous_scene := tree.current_scene
+	var previous_path := previous_scene.scene_file_path if previous_scene else ""
+	var err := tree.change_scene_to_file(scene_path)
+	if err != OK:
+		return {"success": false, "error": "change_scene_to_file failed with error code %d (%s)." % [err, error_string(err)]}
+
+	# The switch is deferred to the end of the frame and loading may take a
+	# while, so poll until a different scene root is current (or time out).
+	var min_frames := maxi(1, int(params.get("waitFrames", 1)))
+	var deadline := Time.get_ticks_msec() + 4000
+	var frames := 0
+	var changed := false
+	while Time.get_ticks_msec() < deadline:
+		await tree.process_frame
+		frames += 1
+		var scene := tree.current_scene
+		if scene != null and scene != previous_scene:
+			changed = true
+			break
+	if not changed:
+		return {"success": false, "error": "Timed out waiting for the scene to change to " + scene_path}
+	while frames < min_frames:
+		await tree.process_frame
+		frames += 1
+
+	var current_scene := tree.current_scene
+	return {"success": true, "result": {
+		"previous_scene": previous_path,
+		"current_scene": current_scene.scene_file_path,
+		"root_name": str(current_scene.name)
+	}}
 
 
 func _handle_press_action(params: Dictionary) -> Dictionary:
