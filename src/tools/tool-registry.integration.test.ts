@@ -9,6 +9,8 @@ import { registerDocsTools } from "./docs-tools.js";
 import { registerEditorTools } from "./editor-tools.js";
 import { registerInputTools } from "./input-tools.js";
 import { registerNavigationTools } from "./navigation-tools.js";
+import { registerExportTools } from "./export-tools.js";
+import { registerPhysicsTools } from "./physics-tools.js";
 import { registerResourceTools } from "./resource-tools.js";
 import { registerSceneTools } from "./scene-tools.js";
 import { registerScriptTools } from "./script-tools.js";
@@ -47,6 +49,8 @@ function createToolRegistry(): {
   registerInputTools(tools, state);
   registerAudioTools(tools, state);
   registerNavigationTools(tools, state);
+  registerExportTools(tools, state);
+  registerPhysicsTools(tools, state);
   registerUIThemeTools(tools, state);
   registerUIComponentTools(tools, state);
   registerUILayoutTools(tools, state);
@@ -56,10 +60,10 @@ function createToolRegistry(): {
 }
 
 describe("production tool registry", () => {
-  it("registers the complete unique 99-tool surface with valid schemas", () => {
+  it("registers the complete unique 106-tool surface with valid schemas", () => {
     const { tools } = createToolRegistry();
 
-    expect(tools.size).toBe(99);
+    expect(tools.size).toBe(106);
     expect(tools.has("godot_help")).toBe(true);
     expect(tools.has("godot_runtime_capture_screenshot")).toBe(true);
     expect(tools.has("godot_init_project")).toBe(true);
