@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **100 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -54,7 +54,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 100 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +161,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 100 Tools
 
 ### Scene Tools (8 tools)
 
@@ -295,7 +295,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_search_docs` | Search documentation by keyword |
 | `godot_list_documented_classes` | List all documented classes by category |
 
-### Editor Tools (27 tools - Requires Plugin)
+### Editor Tools (28 tools - Requires Plugin)
 
 | Tool | Description |
 |------|-------------|
@@ -326,6 +326,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_runtime_type_text` | Type into the focused runtime control |
 | `godot_runtime_capture_screenshot` | Capture the running game viewport to PNG |
 | `godot_editor_refresh_filesystem` | Trigger filesystem rescan |
+| `godot_editor_configure_file_logging` | Explicitly enable/disable file logging (needed for runtime log capture; restart required) |
 
 ### Project Tools (1 tool)
 
@@ -381,9 +382,11 @@ to loopback; a local tunnel can use the optional explicit `token` argument.
 
 Runtime prints, warnings, and errors are read from the active project's
 `debug/file_logging/log_path` while a debug session runs. Enable
-`debug/file_logging/enable_logging` to use this capture. Responses label these
+`debug/file_logging/enable_file_logging` (`enable_logging` in older Godot) to use this capture. Responses label these
 entries `source: "log_file"` and include `capture` availability/status metadata;
-disabled or unavailable logging is reported explicitly. These are log entries,
+disabled or unavailable logging is reported explicitly, with an actionable
+`capture.hint` (setting names, steps, restart requirement) that is present only
+when capture is unavailable. These are log entries,
 not structured engine stack traces. Incremental reads advance past completed
 lines only.
 
@@ -433,6 +436,7 @@ The plugin responds to these JSON-RPC methods:
 | `runtime.type_text` | Type into the focused runtime control |
 | `runtime.capture_screenshot` | Capture a runtime viewport screenshot |
 | `info.project` | Get project information |
+| `project.file_logging` | Enable/disable file logging in project settings (opt-in) |
 | `info.errors` | Get runtime errors |
 | `info.output` | Get console output |
 | `info.log_file` | Read Godot's log file |

@@ -477,6 +477,7 @@ const TOOL_GUIDE = {
         godot_editor_get_log_file: "Read latest Godot log file lines",
         godot_editor_execute_gdscript: "Execute GDScript inside editor context",
         godot_editor_get_project_info: "Get project path/name/version details",
+        godot_editor_configure_file_logging: "Opt in to Godot file logging so runtime logs can be captured",
         godot_editor_refresh_filesystem: "Trigger editor filesystem rescan",
         godot_runtime_status: "Inspect runtime automation harness status",
         godot_runtime_wait:

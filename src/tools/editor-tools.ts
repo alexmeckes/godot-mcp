@@ -271,7 +271,7 @@ export function registerEditorTools(
   // Get editor errors
   tools.set("godot_editor_get_errors", {
     description:
-      "Get structured editor/runtime errors with optional severity/query filtering and log-file inclusion.",
+      "Get structured editor/runtime errors with optional severity/query filtering and log-file inclusion. When log capture is unavailable, capture.hint explains how to enable file logging (debug/file_logging/enable_file_logging, or enable_logging in older Godot).",
     inputSchema: z.object({
       includeRuntime: z
         .boolean()
@@ -338,7 +338,7 @@ export function registerEditorTools(
   // Get editor output
   tools.set("godot_editor_get_output", {
     description:
-      "Get captured output with severity/source/query filters and optional structured metadata.",
+      "Get captured output with severity/source/query filters and optional structured metadata. When log capture is unavailable, capture.hint explains how to enable file logging (debug/file_logging/enable_file_logging, or enable_logging in older Godot).",
     inputSchema: z.object({
       lines: z
         .number()
@@ -485,6 +485,23 @@ export function registerEditorTools(
       ensureConnected();
 
       const result = await sendRequest("fs.refresh", {});
+      return result;
+    },
+  });
+
+  tools.set("godot_editor_configure_file_logging", {
+    description:
+      "Explicit opt-in: enable (or disable) Godot file logging in the project settings (debug/file_logging/enable_file_logging, or enable_logging in older Godot) so runtime log capture works. Saves project.godot; the editor and running game must be restarted afterwards.",
+    inputSchema: z.object({
+      enable: z
+        .boolean()
+        .describe("Required. true turns file logging on, false turns it off"),
+    }),
+    handler: async (args) => {
+      ensureConnected();
+
+      const { enable } = args as { enable: boolean };
+      const result = await sendRequest("project.file_logging", { enable });
       return result;
     },
   });
