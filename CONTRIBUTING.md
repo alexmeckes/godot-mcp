@@ -34,3 +34,15 @@ Coverage gates require 50% statements/lines, 40% branches, and 50% functions.
 
 Generated files in `dist` are published with the package. Rebuild them after
 source changes, but do not add generated test files.
+
+## Addon `.uid` files and versions
+
+Godot 4.4+ writes a `*.gd.uid` file next to every script when the editor opens
+a project. We commit the ones in `addons/godot_ai_bridge/` (Godot's guidance is
+to version them) so the addon ships with stable script UIDs: copies installed
+into user projects do not generate new, diverging UIDs on first open. Godot 4.3
+does not use `.uid` files and ignores them. If you add or rename an addon
+script, open it once in Godot 4.4+ and commit the generated `.uid` file.
+
+Keep `addons/godot_ai_bridge/plugin.cfg` `version` equal to `package.json`
+`version`; a unit test enforces this. `.gitattributes` enforces LF endings.
