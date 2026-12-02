@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **101 tools** across 14 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, multiplayer scaffolding, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -25,6 +25,7 @@ It exposes **99 tools** across 13 categories for scene manipulation, script gene
 - **Input Tools**: Manage `InputMap` actions/bindings and apply control presets
 - **Audio Tools**: Create bus layouts and configure `AudioStreamPlayer` nodes
 - **Navigation Tools**: Set up navigation regions, agents, and links in scene files
+- **Multiplayer Tools**: Generate a NetworkManager (ENet/WebSocket) and a replicated player with authority handling
 - **UI Tools**: Create themes, menus, HUDs, dialogs, and responsive layouts
 - **Procedural Generation**: Dungeons, tilemaps, and enemy wave configurations
 
@@ -54,7 +55,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # overview of all 101 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +162,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 101 Tools
 
 ### Scene Tools (8 tools)
 
@@ -277,6 +278,13 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_navigation_configure_agent` | Update agent movement and avoidance properties |
 | `godot_navigation_build_bake_plan` | Build bake readiness checklist from scene navigation setup |
 | `godot_navigation_validate_paths` | Validate layers, links, and agent-region compatibility |
+
+### Multiplayer Tools (2 tools)
+
+| Tool | Description |
+|------|-------------|
+| `godot_generate_network_manager` | Generate a NetworkManager script (ENet/WebSocket) with host/join/leave, signals and peer tracking; optional autoload registration |
+| `godot_generate_multiplayer_player` | Generate a replicated player scene/script (MultiplayerSynchronizer + authority) and optional spawn root with MultiplayerSpawner |
 
 ### Procedural Generation Tools (3 tools)
 

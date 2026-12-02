@@ -28,6 +28,7 @@ import { registerAnimationTools } from "./tools/animation-tools.js";
 import { registerInputTools } from "./tools/input-tools.js";
 import { registerAudioTools } from "./tools/audio-tools.js";
 import { registerNavigationTools } from "./tools/navigation-tools.js";
+import { registerMultiplayerTools } from "./tools/multiplayer-tools.js";
 import {
   isMutatingToolName,
   requiresEditorBridgeConnection,
@@ -78,6 +79,7 @@ registerAnimationTools(tools, state);
 registerInputTools(tools, state);
 registerAudioTools(tools, state);
 registerNavigationTools(tools, state);
+registerMultiplayerTools(tools, state);
 registerUIThemeTools(tools, state);
 registerUIComponentTools(tools, state);
 registerUILayoutTools(tools, state);

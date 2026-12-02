@@ -16,6 +16,8 @@ describe("tool metadata utils", () => {
     expect(isMutatingToolName("godot_animation_build_blend_space_plan")).toBe(true);
     expect(isMutatingToolName("godot_runtime_tap_action")).toBe(true);
     expect(isMutatingToolName("godot_runtime_capture_screenshot")).toBe(true);
+    expect(isMutatingToolName("godot_generate_network_manager")).toBe(true);
+    expect(isMutatingToolName("godot_generate_multiplayer_player")).toBe(true);
     expect(isMutatingToolName("godot_runtime_status")).toBe(false);
     expect(isMutatingToolName("godot_read_scene")).toBe(false);
     expect(isMutatingToolName("godot_list_resources")).toBe(false);
