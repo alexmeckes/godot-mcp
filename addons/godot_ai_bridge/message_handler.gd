@@ -60,6 +60,8 @@ func _dispatch(method: String, params: Dictionary) -> Dictionary:
 			return _handle_open_scene(params)
 		"editor.save_scene":
 			return _handle_save_scene(params)
+		"navigation.bake":
+			return await _handle_navigation_bake(params)
 		"editor.run_scene":
 			return _handle_run_scene(params)
 		"editor.stop_scene":
@@ -308,6 +310,116 @@ func _handle_save_scene(_params: Dictionary) -> Dictionary:
 	var edited_scene = editor_interface.get_edited_scene_root()
 	var path = edited_scene.scene_file_path if edited_scene else ""
 	return {"result": {"saved": true, "path": path}}
+
+
+func _collect_navigation_regions(node: Node, regions: Array) -> void:
+	if node is NavigationRegion3D or node is NavigationRegion2D:
+		regions.append(node)
+	for child in node.get_children():
+		_collect_navigation_regions(child, regions)
+
+
+func _navigation_bake_one(region: Node, edited_scene: Node) -> Dictionary:
+	var is_3d := region is NavigationRegion3D
+	var entry := {
+		"path": _scene_tree_path_for(region, edited_scene),
+		"type": region.get_class(),
+		"resource_created": false,
+		"baked": false,
+		"polygon_count": 0,
+		"vertex_count": 0,
+		"warnings": [],
+		"errors": []
+	}
+	var resource_property := "navigation_mesh" if is_3d else "navigation_polygon"
+	var resource = region.get(resource_property)
+	if resource == null:
+		resource = NavigationMesh.new() if is_3d else NavigationPolygon.new()
+		undo_redo.create_action("Create Navigation Resource: " + region.name)
+		undo_redo.add_do_property(region, resource_property, resource)
+		undo_redo.add_undo_property(region, resource_property, null)
+		undo_redo.commit_action()
+		entry["resource_created"] = true
+		entry["warnings"].append("No %s was assigned; a default one was created." % resource.get_class())
+
+	if region.is_baking():
+		entry["errors"].append("Region is already baking.")
+		return entry
+
+	var state := {"finished": false}
+	var on_finished := func() -> void: state["finished"] = true
+	region.bake_finished.connect(on_finished)
+	if is_3d:
+		region.bake_navigation_mesh(false)
+	else:
+		region.bake_navigation_polygon(false)
+
+	var tree := editor_interface.get_base_control().get_tree()
+	var deadline := Time.get_ticks_msec() + 10000
+	while not state["finished"] and region.is_baking() and Time.get_ticks_msec() < deadline:
+		await tree.process_frame
+	if region.bake_finished.is_connected(on_finished):
+		region.bake_finished.disconnect(on_finished)
+	if region.is_baking():
+		entry["errors"].append("Bake did not finish within 10 seconds.")
+		return entry
+
+	var baked = region.get(resource_property)
+	entry["baked"] = true
+	if baked:
+		entry["polygon_count"] = baked.get_polygon_count()
+		entry["vertex_count"] = baked.get_vertices().size()
+		if not is_3d:
+			entry["outline_count"] = baked.get_outline_count()
+	if entry["polygon_count"] == 0:
+		if is_3d:
+			entry["warnings"].append("Bake produced 0 polygons. The region found no usable source geometry: check that MeshInstance3D/StaticBody3D nodes with shapes exist under the geometry root (see NavigationMesh.geometry_source_geometry_mode, geometry_parsed_geometry_type and geometry_collision_mask) and that agent radius/height/slope settings do not remove the walkable area.")
+		else:
+			entry["warnings"].append("Bake produced 0 polygons. 2D baking needs source geometry: add a traversable outline to the NavigationPolygon (add_outline) and/or static colliders or TileMapLayer nodes under the geometry root (see NavigationPolygon.source_geometry_mode, parsed_geometry_type and parsed_collision_mask), and make sure the agent radius does not shrink the walkable area to nothing.")
+	return entry
+
+
+func _handle_navigation_bake(params: Dictionary) -> Dictionary:
+	var edited_scene = editor_interface.get_edited_scene_root()
+	if not edited_scene:
+		return {"error": {"code": -32603, "message": "No scene open"}}
+
+	var node_path: String = str(params.get("path", ""))
+	var regions: Array = []
+	if node_path.is_empty():
+		_collect_navigation_regions(edited_scene, regions)
+	else:
+		var target = _resolve_scene_node(node_path, edited_scene)
+		if not target:
+			return {"error": {"code": -32603, "message": "Node not found: " + node_path}}
+		if not (target is NavigationRegion3D or target is NavigationRegion2D):
+			return {"error": {"code": -32602, "message": "Node is not a NavigationRegion2D/NavigationRegion3D: " + node_path}}
+		regions.append(target)
+
+	var results: Array = []
+	for region in regions:
+		results.append(await _navigation_bake_one(region, edited_scene))
+
+	var saved := false
+	if not regions.is_empty():
+		if editor_interface.has_method("mark_scene_as_unsaved"):
+			editor_interface.mark_scene_as_unsaved()
+		if params.get("save", false):
+			editor_interface.save_scene()
+			saved = true
+
+	var message := ""
+	if regions.is_empty():
+		message = "No NavigationRegion2D/NavigationRegion3D nodes found in the edited scene."
+	return {
+		"result": {
+			"scene_path": edited_scene.scene_file_path,
+			"region_count": regions.size(),
+			"regions": results,
+			"saved": saved,
+			"message": message
+		}
+	}
 
 
 func _handle_run_scene(params: Dictionary) -> Dictionary:

@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **100 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -54,7 +54,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 100 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +161,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 100 Tools
 
 ### Scene Tools (8 tools)
 
@@ -295,7 +295,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_search_docs` | Search documentation by keyword |
 | `godot_list_documented_classes` | List all documented classes by category |
 
-### Editor Tools (27 tools - Requires Plugin)
+### Editor Tools (28 tools - Requires Plugin)
 
 | Tool | Description |
 |------|-------------|
@@ -309,6 +309,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_editor_remove_node` | Remove a node from the live scene |
 | `godot_editor_open_scene` | Open a scene file in the editor |
 | `godot_editor_save_scene` | Save the current scene |
+| `godot_editor_bake_navigation` | Bake NavigationRegion2D/3D nodes in the open scene and report polygon counts |
 | `godot_editor_run_scene` | Run the current or specified scene |
 | `godot_editor_stop_scene` | Stop the running scene |
 | `godot_editor_get_errors` | Get current errors from the editor |
@@ -420,6 +421,7 @@ The plugin responds to these JSON-RPC methods:
 | `scene_tree.modify_node` | Modify node properties |
 | `editor.open_scene` | Open a scene file |
 | `editor.save_scene` | Save the current scene |
+| `navigation.bake` | Bake navigation regions in the edited scene |
 | `editor.run_scene` | Run current or specified scene |
 | `editor.stop_scene` | Stop the running scene |
 | `editor.select_node` | Select a node in the scene tree |

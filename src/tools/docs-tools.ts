@@ -470,6 +470,8 @@ const TOOL_GUIDE = {
         godot_editor_remove_node: "Remove node in real-time",
         godot_editor_open_scene: "Open a scene in the editor",
         godot_editor_save_scene: "Save current scene",
+        godot_editor_bake_navigation:
+          "Bake NavigationRegion2D/3D nodes in the open scene (creates a default resource if missing, reports polygon counts)",
         godot_editor_run_scene: "Play the current scene",
         godot_editor_stop_scene: "Stop the running scene",
         godot_editor_get_errors: "Retrieve current editor/runtime errors",
@@ -944,9 +946,10 @@ const COVERAGE_GUIDE = {
         "godot_navigation_configure_region",
         "godot_navigation_configure_agent",
         "godot_navigation_build_bake_plan",
+        "godot_editor_bake_navigation",
         "godot_navigation_validate_paths",
       ],
-      gaps: ["Editor-triggered bake execution", "Live path visualization overlays"],
+      gaps: ["Live path visualization overlays"],
     },
     {
       subsystem: "Asset import pipeline",
@@ -974,7 +977,7 @@ const COVERAGE_GUIDE = {
     phase_1_highest_impact: [
       "Input map tool refinement (profile/rebind workflows)",
       "Audio tool refinement (direct effect serialization + runtime automation)",
-      "Navigation tool refinement (editor bake + live path visualization)",
+      "Navigation tool refinement (live path visualization)",
       "Animation tool refinement (direct graph authoring + advanced tracks)",
     ],
     phase_2_workflow_depth: [
@@ -1332,6 +1335,7 @@ export function registerDocsTools(
             taskLower.includes("debug")
           ) {
             suggestions.push({ tool: "godot_navigation_build_bake_plan", reason: "Generate bake checklist and readiness report" });
+            suggestions.push({ tool: "godot_editor_bake_navigation", reason: "Bake navigation in the open editor scene (requires editor connection)" });
             suggestions.push({ tool: "godot_navigation_validate_paths", reason: "Validate layers/link consistency before bake" });
           }
         }
