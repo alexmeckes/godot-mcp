@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **103 tools** across 14 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -25,6 +25,7 @@ It exposes **99 tools** across 13 categories for scene manipulation, script gene
 - **Input Tools**: Manage `InputMap` actions/bindings and apply control presets
 - **Audio Tools**: Create bus layouts and configure `AudioStreamPlayer` nodes
 - **Navigation Tools**: Set up navigation regions, agents, and links in scene files
+- **Import Tools**: Read/edit `.import` settings (presets for textures and audio loops) and audit UIDs
 - **UI Tools**: Create themes, menus, HUDs, dialogs, and responsive layouts
 - **Procedural Generation**: Dungeons, tilemaps, and enemy wave configurations
 
@@ -54,7 +55,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 103 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +162,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 103 Tools
 
 ### Scene Tools (8 tools)
 
@@ -278,6 +279,14 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_navigation_build_bake_plan` | Build bake readiness checklist from scene navigation setup |
 | `godot_navigation_validate_paths` | Validate layers, links, and agent-region compatibility |
 
+### Import Tools (3 tools)
+
+| Tool | Description |
+|------|-------------|
+| `godot_read_import_settings` | Read an asset's `.import` file (importer, type, uid, paths, params) |
+| `godot_set_import_settings` | Edit `.import` params, with texture (`pixel_art`, `3d_texture`, `ui`) and audio (`loop`, `no_loop`) presets; reimport required afterwards |
+| `godot_audit_uids` | Read-only UID audit: duplicates, missing/orphaned `.uid`/`.import` files, unresolved `uid://` references |
+
 ### Procedural Generation Tools (3 tools)
 
 | Tool | Description |
@@ -295,7 +304,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_search_docs` | Search documentation by keyword |
 | `godot_list_documented_classes` | List all documented classes by category |
 
-### Editor Tools (27 tools - Requires Plugin)
+### Editor Tools (28 tools - Requires Plugin)
 
 | Tool | Description |
 |------|-------------|
@@ -326,6 +335,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_runtime_type_text` | Type into the focused runtime control |
 | `godot_runtime_capture_screenshot` | Capture the running game viewport to PNG |
 | `godot_editor_refresh_filesystem` | Trigger filesystem rescan |
+| `godot_editor_reimport` | Force reimport of specific asset files (after editing `.import` settings) |
 
 ### Project Tools (1 tool)
 
@@ -438,6 +448,7 @@ The plugin responds to these JSON-RPC methods:
 | `info.log_file` | Read Godot's log file |
 | `execute.gdscript` | Execute GDScript in the editor context |
 | `fs.refresh` | Refresh the filesystem |
+| `fs.reimport` | Reimport specific asset files (`paths`) |
 
 ---
 

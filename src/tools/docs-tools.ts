@@ -413,7 +413,7 @@ interface ClassDoc {
 
 // Tool guide for helping select the right tool
 const TOOL_GUIDE = {
-  overview: `Godot MCP provides 90 tools across 13 categories. This guide helps you choose the right tool for your task.`,
+  overview: `Godot MCP provides 103 tools across 14 categories. This guide helps you choose the right tool for your task.`,
 
   categories: {
     scenes: {
@@ -478,6 +478,7 @@ const TOOL_GUIDE = {
         godot_editor_execute_gdscript: "Execute GDScript inside editor context",
         godot_editor_get_project_info: "Get project path/name/version details",
         godot_editor_refresh_filesystem: "Trigger editor filesystem rescan",
+        godot_editor_reimport: "Force reimport of specific asset files",
         godot_runtime_status: "Inspect runtime automation harness status",
         godot_runtime_wait:
           "Wait for frames or seconds inside the running game (defaults to one frame)",
@@ -636,6 +637,26 @@ const TOOL_GUIDE = {
         "Bootstrapping scene-level navigation setup",
         "Standardizing agent parameters across multiple scenes",
         "Automating link/region scaffolding before navmesh baking",
+      ],
+    },
+
+    import: {
+      description:
+        "Inspect and edit asset import settings (.import files) and audit UIDs; filesystem-only, reimport afterwards",
+      tools: {
+        godot_read_import_settings:
+          "Read a .import file: importer, type, uid, paths, params",
+        godot_set_import_settings:
+          "Edit .import params with presets (pixel_art, 3d_texture, ui, loop, no_loop); returns reimport_required",
+        godot_audit_uids:
+          "Read-only audit: duplicate uids, missing/orphaned .uid/.import files, unresolved uid:// references",
+        godot_editor_reimport:
+          "Editor bridge: reimport specific assets after changing import settings",
+      },
+      whenToUse: [
+        "Switching textures to pixel-art or 3D import settings",
+        "Looping or un-looping imported audio",
+        "Diagnosing uid:// reference problems after moving files or merging branches",
       ],
     },
 
