@@ -2,10 +2,12 @@ extends Node
 ## Runtime automation harness for the Godot AI Bridge.
 
 const MESSAGE_PREFIX := "godot_runtime"
+const SNAPSHOT_GROUP := "mcp_snapshot"
 
 var _capture_callable: Callable
 var _mouse_position: Vector2 = Vector2.ZERO
 var _mouse_button_mask: int = 0
+var _snapshots: Dictionary = {}
 
 
 func _enter_tree() -> void:
@@ -64,6 +66,12 @@ func _process_request_async(request_id: int, method: String, params: Dictionary)
 			response = {"success": true, "result": await _handle_click(params)}
 		"type_text":
 			response = {"success": true, "result": await _handle_type_text(params)}
+		"drag":
+			response = {"success": true, "result": await _handle_drag(params)}
+		"snapshot":
+			response = _handle_snapshot(params)
+		"restore":
+			response = await _handle_restore(params)
 		"capture_screenshot":
 			response = await _handle_capture_screenshot(params)
 		_:
@@ -213,6 +221,176 @@ func _handle_capture_screenshot(params: Dictionary) -> Dictionary:
 			"height": image.get_height()
 		}
 	}
+
+
+func _handle_drag(params: Dictionary) -> Dictionary:
+	var from := Vector2(float(params.get("fromX", 0.0)), float(params.get("fromY", 0.0)))
+	var to := Vector2(float(params.get("toX", 0.0)), float(params.get("toY", 0.0)))
+	var button := int(params.get("button", MOUSE_BUTTON_LEFT))
+	var steps := maxi(1, int(params.get("steps", 10)))
+	var hold_frames := maxi(0, int(params.get("holdFrames", 1)))
+
+	# Hover the source first so GUI hover state is up to date before the press.
+	await _push_mouse_motion(from)
+	await _push_mouse_button(from, button, true)
+	for _i in range(hold_frames):
+		await get_tree().process_frame
+	# Motion events carry the held button mask, which is what makes Godot start
+	# a Control drag (_get_drag_data) once the pointer moves past its threshold.
+	for step in range(1, steps + 1):
+		await _push_mouse_motion(from.lerp(to, float(step) / float(steps)))
+	await _push_mouse_button(to, button, false)
+
+	return {
+		"from": _vector2_dict(from),
+		"to": _vector2_dict(to),
+		"button": button,
+		"steps": steps,
+		"hold_frames": hold_frames
+	}
+
+
+func _handle_snapshot(params: Dictionary) -> Dictionary:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return {"success": false, "error": "No current scene is running."}
+	var snap_name := str(params.get("name", "default")).strip_edges()
+	if snap_name.is_empty():
+		snap_name = "default"
+
+	var explicit_paths: Array = params.get("paths", []) if params.get("paths", []) is Array else []
+	var property_nodes: Array[Node] = []
+	for node in get_tree().get_nodes_in_group(SNAPSHOT_GROUP):
+		if node == scene or scene.is_ancestor_of(node):
+			property_nodes.append(node)
+	var missing: Array = []
+	for raw_path in explicit_paths:
+		var node := scene.get_node_or_null(NodePath(str(raw_path)))
+		if node == null:
+			missing.append(str(raw_path))
+		elif not property_nodes.has(node):
+			property_nodes.append(node)
+
+	var nodes_data: Dictionary = {}
+	for node in property_nodes:
+		nodes_data[str(scene.get_path_to(node))] = _capture_node_properties(node)
+
+	var hooks_data: Dictionary = {}
+	for node in _collect_scene_nodes(scene):
+		if node.has_method("_mcp_snapshot"):
+			var data = node._mcp_snapshot()
+			if data is Dictionary:
+				hooks_data[str(scene.get_path_to(node))] = data
+
+	_snapshots[snap_name] = {
+		"scene_path": scene.scene_file_path,
+		"nodes": nodes_data,
+		"hooks": hooks_data
+	}
+	return {"success": true, "result": {
+		"name": snap_name,
+		"scene_path": scene.scene_file_path,
+		"node_count": nodes_data.size(),
+		"hook_count": hooks_data.size(),
+		"missing_paths": missing,
+		"snapshots": _snapshots.keys()
+	}}
+
+
+func _handle_restore(params: Dictionary) -> Dictionary:
+	var snap_name := str(params.get("name", "default")).strip_edges()
+	if snap_name.is_empty():
+		snap_name = "default"
+	if not _snapshots.has(snap_name):
+		return {"success": false, "error": "No snapshot named '%s'. Available: %s" % [snap_name, str(_snapshots.keys())]}
+	var snap: Dictionary = _snapshots[snap_name]
+	var reload := bool(params.get("reloadScene", true))
+	var tree := get_tree()
+	var scene_path := str(snap.get("scene_path", ""))
+
+	if reload:
+		if scene_path.is_empty():
+			return {"success": false, "error": "The snapshot scene has no file path, so it cannot be reloaded. Use reloadScene=false."}
+		var previous := tree.current_scene
+		if previous != null and previous.scene_file_path == scene_path:
+			tree.reload_current_scene()
+		else:
+			tree.change_scene_to_file(scene_path)
+		var waited := 0
+		while (tree.current_scene == null or tree.current_scene == previous or not tree.current_scene.is_node_ready()) and waited < 600:
+			await tree.process_frame
+			waited += 1
+		if tree.current_scene == null or tree.current_scene == previous:
+			return {"success": false, "error": "Timed out waiting for the scene to reload."}
+		# One more frame so deferred setup in _ready code settles before restoring state.
+		await tree.process_frame
+
+	var scene := tree.current_scene
+	if scene == null:
+		return {"success": false, "error": "No current scene is running."}
+
+	var restored_nodes := 0
+	var restored_properties := 0
+	var missing: Array = []
+	var nodes_data: Dictionary = snap.get("nodes", {})
+	for node_path in nodes_data.keys():
+		var node := scene.get_node_or_null(NodePath(str(node_path)))
+		if node == null:
+			missing.append(str(node_path))
+			continue
+		var props: Dictionary = nodes_data[node_path]
+		for prop in props.keys():
+			node.set(prop, props[prop])
+			restored_properties += 1
+		restored_nodes += 1
+
+	var restored_hooks := 0
+	var hooks_data: Dictionary = snap.get("hooks", {})
+	for node_path in hooks_data.keys():
+		var node := scene.get_node_or_null(NodePath(str(node_path)))
+		if node == null:
+			missing.append(str(node_path))
+		elif node.has_method("_mcp_restore"):
+			node._mcp_restore(hooks_data[node_path])
+			restored_hooks += 1
+
+	# Pointer state belongs to the old scene; start clean.
+	_mouse_button_mask = 0
+	await tree.process_frame
+	return {"success": true, "result": {
+		"name": snap_name,
+		"scene_path": scene.scene_file_path,
+		"reloaded": reload,
+		"restored_nodes": restored_nodes,
+		"restored_properties": restored_properties,
+		"restored_hooks": restored_hooks,
+		"missing_paths": missing
+	}}
+
+
+func _collect_scene_nodes(root: Node) -> Array[Node]:
+	var result: Array[Node] = [root]
+	var index := 0
+	while index < result.size():
+		result.append_array(result[index].get_children())
+		index += 1
+	return result
+
+
+func _capture_node_properties(node: Node) -> Dictionary:
+	var props: Dictionary = {}
+	for prop_name in ["position", "rotation", "scale", "visible"]:
+		if prop_name in node:
+			props[prop_name] = node.get(prop_name)
+	var wanted := PROPERTY_USAGE_SCRIPT_VARIABLE
+	for info in node.get_property_list():
+		if (int(info["usage"]) & wanted) != wanted:
+			continue
+		if int(info["type"]) == TYPE_OBJECT:
+			continue
+		var value = node.get(info["name"])
+		props[info["name"]] = value.duplicate(true) if (value is Array or value is Dictionary) else value
+	return props
 
 
 func _push_action_event(action: String, pressed: bool, strength: float) -> void:

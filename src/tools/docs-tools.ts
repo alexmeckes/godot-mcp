@@ -486,6 +486,12 @@ const TOOL_GUIDE = {
         godot_runtime_tap_action: "Tap an InputMap action for a few frames",
         godot_runtime_mouse_move: "Move the synthetic runtime pointer",
         godot_runtime_click: "Click inside the running game viewport",
+        godot_runtime_drag:
+          "Press, move in interpolated steps, and release a mouse button (Control drag-and-drop, Node2D dragging)",
+        godot_runtime_snapshot:
+          "Save a named in-memory snapshot (scene path, mcp_snapshot group state, _mcp_snapshot hooks)",
+        godot_runtime_restore:
+          "Restore a snapshot: reload the scene, re-apply state, call _mcp_restore hooks",
         godot_runtime_type_text: "Type into the focused runtime control",
         godot_runtime_capture_screenshot: "Capture the running game viewport to PNG",
       },
@@ -726,8 +732,9 @@ const TOOL_GUIDE = {
       "1. godot_connect - Connect to Godot editor",
       "2. godot_editor_run_scene - Start a debug session",
       "3. godot_runtime_status - Confirm the runtime harness is available",
-      "4. godot_runtime_tap_action / godot_runtime_click - Drive interactions",
-      "5. godot_runtime_capture_screenshot - Save visual evidence when needed",
+      "4. godot_runtime_tap_action / godot_runtime_click / godot_runtime_drag - Drive interactions",
+      "5. godot_runtime_snapshot / godot_runtime_restore - Save and return to a known game state",
+      "6. godot_runtime_capture_screenshot - Save visual evidence when needed",
     ],
     "Generate a level": [
       "1. godot_generate_dungeon - Create room layout",
@@ -822,12 +829,14 @@ const COVERAGE_GUIDE = {
         "godot_runtime_tap_action",
         "godot_runtime_mouse_move",
         "godot_runtime_click",
+        "godot_runtime_drag",
+        "godot_runtime_snapshot",
+        "godot_runtime_restore",
         "godot_runtime_type_text",
         "godot_runtime_capture_screenshot",
       ],
       gaps: [
-        "Project-specific state snapshots and reset hooks",
-        "Drag-and-drop, multi-window focus, and richer pointer semantics",
+        "Multi-window focus and richer pointer semantics",
       ],
     },
     {

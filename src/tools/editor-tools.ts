@@ -658,6 +658,103 @@ export function registerEditorTools(
     },
   });
 
+  tools.set("godot_runtime_drag", {
+    description:
+      "Press a mouse button at (fromX, fromY), move the pointer in N interpolated steps (one frame per step) to (toX, toY), then release. Uses real mouse button/motion events with the button held, so both Control drag-and-drop (_get_drag_data/_can_drop_data/_drop_data) and physics/Node2D dragging work. Coordinates are viewport-local.",
+    inputSchema: z.object({
+      fromX: z.number().describe("Viewport-local X where the button is pressed"),
+      fromY: z.number().describe("Viewport-local Y where the button is pressed"),
+      toX: z.number().describe("Viewport-local X where the button is released"),
+      toY: z.number().describe("Viewport-local Y where the button is released"),
+      button: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .default(1)
+        .describe("Mouse button index (default: 1 for left)"),
+      steps: z
+        .number()
+        .int()
+        .positive()
+        .max(3600)
+        .optional()
+        .default(10)
+        .describe("Number of interpolated motion steps, one frame each (default: 10, maximum 3600)"),
+      holdFrames: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(3600)
+        .optional()
+        .default(1)
+        .describe("Frames to hold the button before moving (default: 1, maximum 3600)"),
+    }),
+    handler: async (args) => {
+      ensureConnected();
+      const { fromX, fromY, toX, toY, button = 1, steps = 10, holdFrames = 1 } = args as {
+        fromX: number;
+        fromY: number;
+        toX: number;
+        toY: number;
+        button?: number;
+        steps?: number;
+        holdFrames?: number;
+      };
+
+      const result = await sendRequest(
+        "runtime.drag",
+        { fromX, fromY, toX, toY, button, steps, holdFrames },
+        runtimeTimeout({ frames: steps + holdFrames })
+      );
+      return result;
+    },
+  });
+
+  tools.set("godot_runtime_snapshot", {
+    description:
+      "Save a named snapshot of the running game in the game's memory (lost when the game stops). Stores the current scene file path, the state (position/rotation/scale/visible plus script variables) of every node in group \"mcp_snapshot\" and of any extra node paths given, and the result of an optional _mcp_snapshot() -> Dictionary method on any node. Object/resource properties are not captured. Use godot_runtime_restore to return to it.",
+    inputSchema: z.object({
+      name: z
+        .string()
+        .min(1)
+        .optional()
+        .default("default")
+        .describe('Snapshot name (default: "default"); reusing a name overwrites it'),
+      paths: z
+        .array(z.string())
+        .optional()
+        .describe("Extra node paths relative to the current scene root to include besides the mcp_snapshot group"),
+    }),
+    handler: async (args) => {
+      ensureConnected();
+      const { name = "default", paths } = args as { name?: string; paths?: string[] };
+
+      const result = await sendRequest("runtime.snapshot", { name, paths: paths ?? [] });
+      return result;
+    },
+  });
+
+  tools.set("godot_runtime_restore", {
+    description:
+      "Restore a snapshot taken with godot_runtime_snapshot. With reloadScene (default true) the snapshot's scene is reloaded first (reload_current_scene, or change_scene_to_file if another scene is active) and the call waits until the new scene is ready; then the stored properties are re-applied to the matching node paths and _mcp_restore(data) is called on nodes that define it. With reloadScene=false state is applied to the live scene without reloading. Returns restored node/property/hook counts and any missing node paths.",
+    inputSchema: z.object({
+      name: z.string().min(1).optional().default("default").describe('Snapshot name (default: "default")'),
+      reloadScene: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Reload the scene before re-applying state (default: true)"),
+    }),
+    handler: async (args) => {
+      ensureConnected();
+      const { name = "default", reloadScene = true } = args as { name?: string; reloadScene?: boolean };
+
+      const result = await sendRequest("runtime.restore", { name, reloadScene }, runtimeTimeout({ frames: 600 }));
+      return result;
+    },
+  });
+
   tools.set("godot_runtime_type_text", {
     description:
       "Type text into the currently focused Control in the running game.",
