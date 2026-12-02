@@ -491,12 +491,22 @@ export function registerEditorTools(
 
   tools.set("godot_runtime_status", {
     description:
-      "Get runtime automation harness status and viewport metadata from the currently running game.",
+      "Get runtime automation harness status and viewport metadata from the currently running game. Reports running: false (without erroring) when no scene is running.",
     inputSchema: z.object({}),
     handler: async () => {
       ensureConnected();
-      const result = await sendRequest("runtime.status", {});
-      return result;
+      try {
+        const result = await sendRequest("runtime.status", {});
+        if (result && typeof result === "object" && !Array.isArray(result)) {
+          return { running: true, ...(result as Record<string, unknown>) };
+        }
+        return result;
+      } catch (error) {
+        if (isNoRuntimeSessionError(error)) {
+          return { running: false, message: "No active runtime debug session. Run a scene first." };
+        }
+        throw error;
+      }
     },
   });
 
@@ -803,6 +813,12 @@ async function establishConnection(host: string, port: number, state: ServerStat
     if (wsConnection === socket) { wsConnection = null; state.editorConnected = false; connectionState = null; }
     throw error;
   }
+}
+
+const NO_RUNTIME_SESSION_PREFIX = "No active runtime debug session";
+
+function isNoRuntimeSessionError(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith(NO_RUNTIME_SESSION_PREFIX);
 }
 
 function runtimeTimeout({ frames = 0, seconds = 0 }: { frames?: number; seconds?: number }): number {
