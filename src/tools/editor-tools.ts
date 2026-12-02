@@ -489,6 +489,30 @@ export function registerEditorTools(
     },
   });
 
+  tools.set("godot_editor_reimport", {
+    description:
+      "Force the Godot editor to reimport specific asset files (EditorFileSystem.reimport_files). Use after godot_set_import_settings changed a .import file.",
+    inputSchema: z.object({
+      paths: z
+        .array(z.string().min(1))
+        .min(1)
+        .describe("Source asset paths, e.g. res://art/hero.png (not the .import file)"),
+    }),
+    handler: async (args: unknown) => {
+      const { paths } = z
+        .object({ paths: z.array(z.string().min(1)).min(1) })
+        .parse(args);
+      ensureConnected();
+
+      const resPaths = paths.map((p) => {
+        const normalized = p.trim().replaceAll("\\", "/").replace(/\.import$/, "");
+        return normalized.startsWith("res://") ? normalized : `res://${normalized.replace(/^\/+/, "")}`;
+      });
+      const result = await sendRequest("fs.reimport", { paths: resPaths });
+      return result;
+    },
+  });
+
   tools.set("godot_runtime_status", {
     description:
       "Get runtime automation harness status and viewport metadata from the currently running game.",

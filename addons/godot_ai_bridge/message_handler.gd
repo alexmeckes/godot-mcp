@@ -86,6 +86,8 @@ func _dispatch(method: String, params: Dictionary) -> Dictionary:
 			return await _handle_runtime_capture_screenshot(params)
 		"fs.refresh":
 			return _handle_refresh_filesystem(params)
+		"fs.reimport":
+			return _handle_reimport_files(params)
 		"info.errors":
 			return _handle_get_errors(params)
 		"info.output":
@@ -337,6 +339,19 @@ func _handle_get_project_info(_params: Dictionary) -> Dictionary:
 func _handle_refresh_filesystem(_params: Dictionary) -> Dictionary:
 	editor_interface.get_resource_filesystem().scan()
 	return {"result": {"refreshed": true}}
+
+
+func _handle_reimport_files(params: Dictionary) -> Dictionary:
+	var paths := PackedStringArray()
+	for entry in params.get("paths", []):
+		var res_path: String = str(entry)
+		if not res_path.begins_with("res://") or not FileAccess.file_exists(res_path):
+			return {"error": {"code": -32602, "message": "Asset file not found: " + res_path}}
+		paths.append(res_path)
+	if paths.is_empty():
+		return {"error": {"code": -32602, "message": "paths must be a non-empty array"}}
+	editor_interface.get_resource_filesystem().reimport_files(paths)
+	return {"result": {"reimported": Array(paths)}}
 
 
 func _handle_runtime_status(_params: Dictionary) -> Dictionary:

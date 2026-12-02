@@ -4,10 +4,12 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdtemp, cp, writeFile, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { deflateSync, crc32 } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { registerEditorTools, disposeEditorConnection } from "../dist/tools/editor-tools.js";
+import { registerImportTools } from "../dist/tools/import-tools.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const project = await mkdtemp(join(tmpdir(), "godot-bridge-regression-"));
@@ -112,6 +114,34 @@ try {
   const start = Date.now();
   await tools.get("godot_runtime_wait").handler({ seconds: 6 });
   assert.ok(Date.now() - start >= 5900, "six-second runtime wait must finish successfully");
+  // Import workflow: edit .import settings on disk, then force the editor to reimport.
+  registerImportTools(tools, { projectPath: project, editorConnected: false, editorPort: port });
+  const pngChunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(8, 0); ihdr.writeUInt32BE(8, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const pixels = Buffer.concat(Array.from({ length: 8 }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(32, 255)])));
+  await writeFile(join(project, "import_probe.png"), Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", ihdr), pngChunk("IDAT", deflateSync(pixels)), pngChunk("IEND", Buffer.alloc(0))]));
+  const importPath = join(project, "import_probe.png.import");
+  await tools.get("godot_editor_refresh_filesystem").handler({});
+  await until(async () => { try { return (await readFile(importPath, "utf8")).includes("[params]"); } catch { return false; } }, "initial import of import_probe.png");
+  const read = await tools.get("godot_read_import_settings").handler({ path: "res://import_probe.png" });
+  assert.equal(read.importer, "texture");
+  assert.equal(read.params["compress/mode"], 0);
+  const set = await tools.get("godot_set_import_settings").handler(tools.get("godot_set_import_settings").inputSchema.parse({ path: "import_probe.png", preset: "3d_texture" }));
+  assert.equal(set.reimport_required, true);
+  const reimport = await tools.get("godot_editor_reimport").handler({ paths: ["res://import_probe.png"] });
+  assert.deepEqual(reimport.reimported, ["res://import_probe.png"]);
+  assert.match(await readFile(importPath, "utf8"), /"vram_texture": true/);
+  await assert.rejects(() => tools.get("godot_editor_reimport").handler({ paths: ["res://does_not_exist.png"] }), /not found/);
+  const audit = await tools.get("godot_audit_uids").handler({});
+  assert.equal(audit.duplicate_uids.length, 0);
   const output = await rpc(socket, "info.output", { include_metadata: true });
   assert.ok(output.entries.some(entry => entry.source === "log_file" && entry.message.includes("BRIDGE_OUTPUT_SENTINEL")));
   const errors = await rpc(socket, "info.errors", { include_script: false, include_log_file: false });
@@ -124,7 +154,7 @@ try {
   assert.equal((await tools.get("godot_connect").handler({})).success, true);
   assert.equal((await tools.get("godot_connection_status").handler({})).connected, true);
   assert.ok(!editor.output.includes(token), "pairing token must not appear in logs");
-  console.log("Godot bridge integration passed: pairing, undo/save, log cursor, runtime output/errors, six-second wait, reconnect.");
+  console.log("Godot bridge integration passed: pairing, undo/save, log cursor, runtime output/errors, six-second wait, reconnect, asset reimport.");
 } finally {
   await disposeEditorConnection();
   for (const socket of sockets) socket.terminate();

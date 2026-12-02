@@ -17,6 +17,9 @@ describe("tool metadata utils", () => {
     expect(isMutatingToolName("godot_runtime_tap_action")).toBe(true);
     expect(isMutatingToolName("godot_runtime_capture_screenshot")).toBe(true);
     expect(isMutatingToolName("godot_runtime_status")).toBe(false);
+    expect(isMutatingToolName("godot_editor_reimport")).toBe(true);
+    expect(isMutatingToolName("godot_set_import_settings")).toBe(true);
+    expect(isMutatingToolName("godot_audit_uids")).toBe(false);
     expect(isMutatingToolName("godot_read_scene")).toBe(false);
     expect(isMutatingToolName("godot_list_resources")).toBe(false);
   });

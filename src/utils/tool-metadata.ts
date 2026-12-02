@@ -25,6 +25,7 @@ export function isMutatingToolName(toolName: string): boolean {
     MUTATING_TOOL_KEYWORDS.some((keyword) => toolName.includes(keyword)) ||
     toolName === "godot_connect" ||
     toolName === "godot_disconnect" ||
+    toolName === "godot_editor_reimport" ||
     toolName === "godot_animation_build_state_machine_plan" ||
     toolName === "godot_animation_build_blend_space_plan"
   );
