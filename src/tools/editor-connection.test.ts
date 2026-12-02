@@ -11,6 +11,7 @@ let tools: Map<string, any>;
 let state: any;
 let connections: number;
 let failInitialize: boolean;
+let received: any[];
 const token = "a".repeat(64);
 const call = (name: string, args = {}) => tools.get(name).handler(args);
 
@@ -19,12 +20,22 @@ beforeEach(async () => {
   await mkdir(join(project, ".godot"));
   connections = 0;
   failInitialize = false;
+  received = [];
   server = new WebSocketServer({ port: 0, host: "127.0.0.1", handleProtocols: (protocols) => protocols.has(`godot-ai-bridge.${token}`) ? `godot-ai-bridge.${token}` : false });
   await new Promise<void>((resolve) => server.once("listening", resolve));
   server.on("connection", (socket) => {
     connections++;
     socket.on("message", (raw) => {
       const message = JSON.parse(raw.toString());
+      received.push(message);
+      if (message.method === "runtime.change_scene") {
+        socket.send(JSON.stringify({ id: message.id, result: { previous_scene: "res://a.tscn", current_scene: message.params.scenePath, root_name: "B" } }));
+        return;
+      }
+      if (message.method === "runtime.get_scene") {
+        socket.send(JSON.stringify({ id: message.id, result: { scene_path: "res://a.tscn", root_name: "A", root_class: "Node" } }));
+        return;
+      }
       if (message.method !== "initialize") return;
       socket.send(JSON.stringify({ id: message.id, ...(failInitialize ? { error: { message: "Initialization refused" } } : { result: { server: "test-bridge" } }) }));
     });
@@ -98,6 +109,21 @@ describe("paired editor connection lifecycle", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sends runtime scene requests and returns the bridge result", async () => {
+    await call("godot_connect");
+    expect(await call("godot_runtime_get_scene")).toEqual({ scene_path: "res://a.tscn", root_name: "A", root_class: "Node" });
+    const parsed = tools.get("godot_runtime_change_scene").inputSchema.parse({ scenePath: "res://b.tscn", waitFrames: 2 });
+    expect(await call("godot_runtime_change_scene", parsed)).toEqual({ previous_scene: "res://a.tscn", current_scene: "res://b.tscn", root_name: "B" });
+    expect(received.find((m) => m.method === "runtime.change_scene").params).toEqual({ scenePath: "res://b.tscn", waitFrames: 2 });
+  });
+
+  it("rejects invalid scene paths before contacting the bridge", () => {
+    const schema = tools.get("godot_runtime_change_scene").inputSchema;
+    expect(() => schema.parse({ scenePath: "res://script.gd" })).toThrow();
+    expect(() => schema.parse({ scenePath: "user://b.tscn" })).toThrow();
+    expect(() => schema.parse({ scenePath: "res://b.scn" })).not.toThrow();
   });
 
   it("disposal rejects outstanding work and closes the connection", async () => {

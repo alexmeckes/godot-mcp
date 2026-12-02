@@ -70,6 +70,10 @@ func _dispatch(method: String, params: Dictionary) -> Dictionary:
 			return await _handle_runtime_status(params)
 		"runtime.wait":
 			return await _handle_runtime_wait(params)
+		"runtime.get_scene":
+			return await _handle_runtime_get_scene(params)
+		"runtime.change_scene":
+			return await _handle_runtime_change_scene(params)
 		"runtime.press_action":
 			return await _handle_runtime_press_action(params)
 		"runtime.release_action":
@@ -350,6 +354,17 @@ func _handle_runtime_wait(params: Dictionary) -> Dictionary:
 	if params.has("seconds"):
 		request_params["seconds"] = float(params.get("seconds", 0.0))
 	return await _send_runtime_request("wait", request_params)
+
+
+func _handle_runtime_get_scene(_params: Dictionary) -> Dictionary:
+	return await _send_runtime_request("get_scene", {})
+
+
+func _handle_runtime_change_scene(params: Dictionary) -> Dictionary:
+	var request_params: Dictionary = {"scenePath": str(params.get("scenePath", ""))}
+	if params.has("waitFrames"):
+		request_params["waitFrames"] = int(params.get("waitFrames", 1))
+	return await _send_runtime_request("change_scene", request_params)
 
 
 func _handle_runtime_press_action(params: Dictionary) -> Dictionary:

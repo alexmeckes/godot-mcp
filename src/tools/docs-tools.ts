@@ -481,6 +481,8 @@ const TOOL_GUIDE = {
         godot_runtime_status: "Inspect runtime automation harness status",
         godot_runtime_wait:
           "Wait for frames or seconds inside the running game (defaults to one frame)",
+        godot_runtime_get_scene: "Get the running game's current scene path and root node",
+        godot_runtime_change_scene: "Switch the running game to another scene and wait for it",
         godot_runtime_press_action: "Press and hold an InputMap action in the running game",
         godot_runtime_release_action: "Release a pressed InputMap action in the running game",
         godot_runtime_tap_action: "Tap an InputMap action for a few frames",
@@ -817,6 +819,8 @@ const COVERAGE_GUIDE = {
       tools: [
         "godot_runtime_status",
         "godot_runtime_wait",
+        "godot_runtime_get_scene",
+        "godot_runtime_change_scene",
         "godot_runtime_press_action",
         "godot_runtime_release_action",
         "godot_runtime_tap_action",
