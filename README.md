@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **102 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -54,7 +54,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 102 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +161,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 102 Tools
 
 ### Scene Tools (8 tools)
 
@@ -295,7 +295,7 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_search_docs` | Search documentation by keyword |
 | `godot_list_documented_classes` | List all documented classes by category |
 
-### Editor Tools (27 tools - Requires Plugin)
+### Editor Tools (30 tools - Requires Plugin)
 
 | Tool | Description |
 |------|-------------|
@@ -323,6 +323,9 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_runtime_tap_action` | Tap an InputMap action for a few frames |
 | `godot_runtime_mouse_move` | Move the synthetic runtime pointer |
 | `godot_runtime_click` | Click inside the running game viewport |
+| `godot_runtime_drag` | Press, move in interpolated steps, and release a mouse button (Control drag-and-drop and Node2D dragging) |
+| `godot_runtime_snapshot` | Save a named in-memory snapshot of the running game (scene path, `mcp_snapshot` group state, `_mcp_snapshot()` hooks) |
+| `godot_runtime_restore` | Restore a snapshot, reloading the scene by default, then re-apply state and call `_mcp_restore(data)` hooks |
 | `godot_runtime_type_text` | Type into the focused runtime control |
 | `godot_runtime_capture_screenshot` | Capture the running game viewport to PNG |
 | `godot_editor_refresh_filesystem` | Trigger filesystem rescan |
@@ -431,6 +434,9 @@ The plugin responds to these JSON-RPC methods:
 | `runtime.mouse_move` | Move the synthetic runtime pointer |
 | `runtime.click` | Click inside the running game viewport |
 | `runtime.type_text` | Type into the focused runtime control |
+| `runtime.drag` | Press a button, move in interpolated steps, and release (params: fromX, fromY, toX, toY, button, steps, holdFrames) |
+| `runtime.snapshot` | Save a named in-memory snapshot of the running game (params: name, paths) |
+| `runtime.restore` | Restore a snapshot, optionally reloading the scene first (params: name, reloadScene) |
 | `runtime.capture_screenshot` | Capture a runtime viewport screenshot |
 | `info.project` | Get project information |
 | `info.errors` | Get runtime errors |
@@ -479,6 +485,18 @@ Once configured, you can ask your AI assistant:
 - "Run the scene, tap jump, and tell me if the player leaves the ground"
 - "Click the Play button and capture a screenshot to `tmp/menu.png`"
 - "Type a player name into the focused LineEdit"
+- "Drag the card from (120, 300) to the drop slot at (480, 300)"
+- "Snapshot the game, play through the level, then restore the snapshot and try again"
+
+Snapshot semantics: `godot_runtime_snapshot` keeps a named snapshot in the running
+game's memory (it is lost when the game stops). It records the current scene file
+path, the position/rotation/scale/visible values and script variables of every node
+in the `mcp_snapshot` group (plus any `paths` you pass), and the Dictionary returned
+by an optional `_mcp_snapshot()` method on any node. `godot_runtime_restore`
+reloads the scene (unless `reloadScene` is false), waits for it to be ready,
+re-applies the stored properties by node path, and calls `_mcp_restore(data)` on
+nodes that define it. Object/resource properties are not captured; use the hooks
+for anything more complex.
 
 ### Documentation
 - "Show me the CharacterBody2D documentation"

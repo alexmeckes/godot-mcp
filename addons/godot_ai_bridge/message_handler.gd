@@ -84,6 +84,12 @@ func _dispatch(method: String, params: Dictionary) -> Dictionary:
 			return await _handle_runtime_type_text(params)
 		"runtime.capture_screenshot":
 			return await _handle_runtime_capture_screenshot(params)
+		"runtime.drag":
+			return await _handle_runtime_drag(params)
+		"runtime.snapshot":
+			return await _handle_runtime_snapshot(params)
+		"runtime.restore":
+			return await _handle_runtime_restore(params)
 		"fs.refresh":
 			return _handle_refresh_filesystem(params)
 		"info.errors":
@@ -404,6 +410,32 @@ func _handle_runtime_capture_screenshot(params: Dictionary) -> Dictionary:
 	})
 
 
+func _handle_runtime_drag(params: Dictionary) -> Dictionary:
+	return await _send_runtime_request("drag", {
+		"fromX": float(params.get("fromX", 0.0)),
+		"fromY": float(params.get("fromY", 0.0)),
+		"toX": float(params.get("toX", 0.0)),
+		"toY": float(params.get("toY", 0.0)),
+		"button": int(params.get("button", MOUSE_BUTTON_LEFT)),
+		"steps": int(params.get("steps", 10)),
+		"holdFrames": int(params.get("holdFrames", 1))
+	})
+
+
+func _handle_runtime_snapshot(params: Dictionary) -> Dictionary:
+	var request_params: Dictionary = {"name": str(params.get("name", "default"))}
+	if params.get("paths", []) is Array:
+		request_params["paths"] = params.get("paths", [])
+	return await _send_runtime_request("snapshot", request_params)
+
+
+func _handle_runtime_restore(params: Dictionary) -> Dictionary:
+	return await _send_runtime_request("restore", {
+		"name": str(params.get("name", "default")),
+		"reloadScene": bool(params.get("reloadScene", true))
+	})
+
+
 func _send_runtime_request(method: String, params: Dictionary) -> Dictionary:
 	if debugger_plugin == null:
 		return {
@@ -424,7 +456,7 @@ func _send_runtime_request(method: String, params: Dictionary) -> Dictionary:
 	# A frame wait can run slower than the nominal frame rate. Budget one second
 	# per requested frame, plus the explicit duration and transport overhead.
 	var duration := maxf(0.0, float(params.get("seconds", 0.0)))
-	var frames := maxi(0, int(params.get("frames", params.get("holdFrames", 0))))
+	var frames := maxi(0, int(params.get("frames", params.get("holdFrames", 0)))) + maxi(0, int(params.get("steps", 0)))
 	if duration > 3600.0 or frames > 3600:
 		return {"error": {"code": -32602, "message": "Runtime waits are limited to 3600 seconds and 3600 frames."}}
 	var timeout := maxf(5.0, duration + float(frames) + 5.0)
