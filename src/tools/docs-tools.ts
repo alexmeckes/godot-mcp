@@ -413,7 +413,7 @@ interface ClassDoc {
 
 // Tool guide for helping select the right tool
 const TOOL_GUIDE = {
-  overview: `Godot MCP provides 90 tools across 13 categories. This guide helps you choose the right tool for your task.`,
+  overview: `Godot MCP provides 106 tools across 15 categories. This guide helps you choose the right tool for your task.`,
 
   categories: {
     scenes: {
@@ -636,6 +636,38 @@ const TOOL_GUIDE = {
         "Bootstrapping scene-level navigation setup",
         "Standardizing agent parameters across multiple scenes",
         "Automating link/region scaffolding before navmesh baking",
+      ],
+    },
+
+    export: {
+      description: "Manage export presets in export_presets.cfg without the editor",
+      tools: {
+        godot_list_export_presets:
+          "List export presets with platform, path, filters and options",
+        godot_set_export_preset:
+          "Create or update an export preset by name (platform, export path, filters, options)",
+        godot_remove_export_preset:
+          "Remove an export preset and renumber the presets after it",
+      },
+      whenToUse: [
+        "Preparing CI or scripted exports",
+        "Changing export paths, filters or platform options across presets",
+      ],
+    },
+
+    physics: {
+      description: "Name physics layers and set collision layers/masks on scene nodes",
+      tools: {
+        godot_list_physics_layers: "List named layers from project.godot [layer_names]",
+        godot_set_physics_layer_name: "Set or clear a layer name (physics, navigation, render, avoidance)",
+        godot_set_collision_layers:
+          "Set collision_layer/collision_mask on a scene node by layer numbers or names",
+        godot_get_collision_layers:
+          "Decode collision layers and masks of physics nodes in a scene",
+      },
+      whenToUse: [
+        "Setting up named collision layers for a project",
+        "Assigning bodies and areas to layers without computing bitmasks by hand",
       ],
     },
 
@@ -949,6 +981,18 @@ const COVERAGE_GUIDE = {
       gaps: ["Editor-triggered bake execution", "Live path visualization overlays"],
     },
     {
+      subsystem: "Physics layers",
+      coverage: "partial",
+      priority: "medium",
+      tools: [
+        "godot_list_physics_layers",
+        "godot_set_physics_layer_name",
+        "godot_set_collision_layers",
+        "godot_get_collision_layers",
+      ],
+      gaps: ["Physics material and shape authoring", "TileSet physics layers"],
+    },
+    {
       subsystem: "Asset import pipeline",
       coverage: "missing",
       priority: "medium",
@@ -957,10 +1001,14 @@ const COVERAGE_GUIDE = {
     },
     {
       subsystem: "Export/deployment",
-      coverage: "missing",
+      coverage: "partial",
       priority: "medium",
-      tools: [],
-      gaps: ["Export preset management", "Build validation"],
+      tools: [
+        "godot_list_export_presets",
+        "godot_set_export_preset",
+        "godot_remove_export_preset",
+      ],
+      gaps: ["Running exports", "Build validation"],
     },
     {
       subsystem: "Multiplayer/networking",
@@ -1190,7 +1238,7 @@ export function registerDocsTools(
         .optional()
         .describe("Specific tool name to get a standardized usage template for"),
       category: z
-        .enum(["all", "scenes", "scripts", "editor", "shaders", "resources", "animation", "input", "audio", "navigation", "procedural", "docs", "ui", "workflows", "coverage"])
+        .enum(["all", "scenes", "scripts", "editor", "shaders", "resources", "animation", "input", "audio", "navigation", "export", "physics", "procedural", "docs", "ui", "workflows", "coverage"])
         .optional()
         .describe("Specific category to get help on, or 'all' for overview"),
       task: z

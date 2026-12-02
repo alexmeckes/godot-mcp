@@ -2,7 +2,7 @@
 
 `godot-mcp` is an MCP (Model Context Protocol) server for AI-assisted Godot 4.x development. It gives AI clients a structured way to inspect and change Godot projects instead of guessing at `.tscn`, `.gd`, `.gdshader`, `.tres`, or `project.godot` formats.
 
-It exposes **99 tools** across 13 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, UI building, procedural generation, project setup, live editor control, and runtime automation.
+It exposes **106 tools** across 15 categories for scene manipulation, script generation, shader creation, animation workflows, InputMap setup, audio routing/player setup, navigation setup, export presets, physics layers, UI building, procedural generation, project setup, live editor control, and runtime automation.
 
 ## How It Fits Together
 
@@ -54,7 +54,7 @@ If you are also using [`godot-claude-skills`](https://github.com/alexmeckes/godo
 
 ```bash
 # Start here for tool discovery
-godot_help                           # Overview of all 99 tools
+godot_help                           # Overview of all 106 tools
 godot_help tool="godot_write_scene"  # Usage template for one tool
 godot_help task="create a menu"      # Suggested tool chain for a task
 godot_help category="workflows"      # Common multi-step workflows
@@ -161,7 +161,7 @@ See [docs/COVERAGE_MATRIX.md](docs/COVERAGE_MATRIX.md) for:
 
 ---
 
-## All 99 Tools
+## All 106 Tools
 
 ### Scene Tools (8 tools)
 
@@ -277,6 +277,23 @@ File-based scene tools accept either scene-root-relative paths like `UI/Label` o
 | `godot_navigation_configure_agent` | Update agent movement and avoidance properties |
 | `godot_navigation_build_bake_plan` | Build bake readiness checklist from scene navigation setup |
 | `godot_navigation_validate_paths` | Validate layers, links, and agent-region compatibility |
+
+### Export Tools (3 tools)
+
+| Tool | Description |
+|------|-------------|
+| `godot_list_export_presets` | List presets from export_presets.cfg with paths, filters and options |
+| `godot_set_export_preset` | Create or update an export preset by name (platform, path, filters, options) |
+| `godot_remove_export_preset` | Remove an export preset and renumber the ones after it |
+
+### Physics Layer Tools (4 tools)
+
+| Tool | Description |
+|------|-------------|
+| `godot_list_physics_layers` | List named layers from project.godot [layer_names] |
+| `godot_set_physics_layer_name` | Set or clear a layer name (physics, navigation, render, avoidance) |
+| `godot_set_collision_layers` | Set collision_layer/collision_mask on a scene node by layer numbers or names |
+| `godot_get_collision_layers` | Decode collision layers/masks of physics nodes in a scene |
 
 ### Procedural Generation Tools (3 tools)
 

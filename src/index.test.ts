@@ -63,7 +63,7 @@ describe("MCP v2 server", () => {
     const second = createGodotMcpServer();
 
     expect(first).not.toBe(second);
-    expect(tools.size).toBe(99);
+    expect(tools.size).toBe(106);
   });
 
   it("serves modern discovery and the complete tool list", async () => {
@@ -79,7 +79,7 @@ describe("MCP v2 server", () => {
     const listResponse = await handler.fetch(modernRequest("tools/list"));
     expect(listResponse.status).toBe(200);
     const list = await listResponse.json();
-    expect(list.result.tools).toHaveLength(99);
+    expect(list.result.tools).toHaveLength(106);
     expect(list.result.tools.some((tool: { name: string }) => tool.name === "godot_read_scene"))
       .toBe(true);
 
