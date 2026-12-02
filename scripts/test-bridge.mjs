@@ -72,6 +72,32 @@ try {
   await writeFile(pluginPath, (await readFile(pluginPath, "utf8")).replace("var _port: int = 6550", `var _port: int = ${port}`));
   await writeFile(join(project, "project.godot"), `[application]\nconfig/name="BridgeRegression"\n[editor_plugins]\nenabled=PackedStringArray("res://addons/godot_ai_bridge/plugin.cfg")\n[debug]\nfile_logging/enable_logging=true\nfile_logging/log_path="res://runtime.log"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n`);
   await writeFile(join(project, "main.tscn"), '[gd_scene format=3]\n[node name="Main" type="Node"]\n[node name="Branch" type="Node" parent="."]\n[node name="Leaf" type="Node" parent="Branch"]\n[node name="Last" type="Node" parent="."]\n');
+  await writeFile(join(project, "nav3d.tscn"), [
+    "[gd_scene format=3]",
+    '[sub_resource type="NavigationMesh" id="1"]',
+    '[sub_resource type="PlaneMesh" id="2"]',
+    "size = Vector2(10, 10)",
+    '[sub_resource type="BoxShape3D" id="3"]',
+    "size = Vector3(10, 0.2, 10)",
+    '[node name="Nav3D" type="Node3D"]',
+    '[node name="Region" type="NavigationRegion3D" parent="."]',
+    'navigation_mesh = SubResource("1")',
+    '[node name="Floor" type="StaticBody3D" parent="Region"]',
+    '[node name="Mesh" type="MeshInstance3D" parent="Region/Floor"]',
+    'mesh = SubResource("2")',
+    '[node name="Shape" type="CollisionShape3D" parent="Region/Floor"]',
+    'shape = SubResource("3")',
+    ""].join("\n"));
+  await writeFile(join(project, "nav2d.tscn"), [
+    "[gd_scene format=3]",
+    '[sub_resource type="NavigationPolygon" id="1"]',
+    "vertices = PackedVector2Array(0, 0, 200, 0, 200, 200, 0, 200)",
+    "outlines = Array[PackedVector2Array]([PackedVector2Array(0, 0, 200, 0, 200, 200, 0, 200)])",
+    '[node name="Nav2D" type="Node2D"]',
+    '[node name="Walkable" type="NavigationRegion2D" parent="."]',
+    'navigation_polygon = SubResource("1")',
+    '[node name="Empty" type="NavigationRegion2D" parent="."]',
+    ""].join("\n"));
   await writeFile(join(project, "runtime_probe.gd"), 'extends Node\nfunc _ready():\n\tawait get_tree().create_timer(0.5).timeout\n\tprint("BRIDGE_OUTPUT_SENTINEL")\n\tpush_warning("BRIDGE_WARNING_SENTINEL")\n\tpush_error("BRIDGE_ERROR_SENTINEL")\n');
   await writeFile(join(project, "runtime_probe.tscn"), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://runtime_probe.gd" id="1"]\n[node name="RuntimeProbe" type="Node"]\nscript=ExtResource("1")\n');
   await writeFile(join(project, "cursor_handler.gd"), 'extends "res://addons/godot_ai_bridge/message_handler.gd"\nfunc _resolve_latest_log_file_path() -> Dictionary:\n\treturn {"path": "res://cursor.log"}\n');
@@ -124,7 +150,7 @@ try {
   assert.equal((await tools.get("godot_connect").handler({})).success, true);
   assert.equal((await tools.get("godot_connection_status").handler({})).connected, true);
   assert.ok(!editor.output.includes(token), "pairing token must not appear in logs");
-  console.log("Godot bridge integration passed: pairing, undo/save, log cursor, runtime output/errors, six-second wait, reconnect.");
+  console.log("Godot bridge integration passed: pairing, undo/save, navigation bake, log cursor, runtime output/errors, six-second wait, reconnect.");
 } finally {
   await disposeEditorConnection();
   for (const socket of sockets) socket.terminate();

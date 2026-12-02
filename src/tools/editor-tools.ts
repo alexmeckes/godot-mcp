@@ -236,6 +236,35 @@ export function registerEditorTools(
     },
   });
 
+  // Bake navigation in the edited scene
+  tools.set("godot_editor_bake_navigation", {
+    description:
+      "Bake navigation meshes/polygons for NavigationRegion3D/NavigationRegion2D nodes in the scene currently open in the editor. Creates a default NavigationMesh/NavigationPolygon if a region has none and reports per-region polygon/vertex counts plus warnings (for example 0 polygons when no source geometry was found).",
+    inputSchema: z.object({
+      nodePath: z
+        .string()
+        .optional()
+        .describe(
+          "Optional path of a single NavigationRegion2D/3D in the edited scene. Defaults to all regions."
+        ),
+      save: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Save the scene after baking (default: false)"),
+    }),
+    handler: async (args) => {
+      ensureConnected();
+      const { nodePath, save } = args as { nodePath?: string; save?: boolean };
+
+      const result = await sendRequest("navigation.bake", {
+        path: nodePath,
+        save: save ?? false,
+      });
+      return result;
+    },
+  });
+
   // Run the current scene
   tools.set("godot_editor_run_scene", {
     description: "Run the current scene or a specific scene in the Godot editor.",
