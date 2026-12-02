@@ -489,6 +489,23 @@ export function registerEditorTools(
     },
   });
 
+  tools.set("godot_editor_configure_file_logging", {
+    description:
+      "Explicit opt-in: enable (or disable) Godot file logging in the project settings (debug/file_logging/enable_file_logging, or enable_logging in older Godot) so runtime log capture works. Saves project.godot; the editor and running game must be restarted afterwards.",
+    inputSchema: z.object({
+      enable: z
+        .boolean()
+        .describe("Required. true turns file logging on, false turns it off"),
+    }),
+    handler: async (args) => {
+      ensureConnected();
+
+      const { enable } = args as { enable: boolean };
+      const result = await sendRequest("project.file_logging", { enable });
+      return result;
+    },
+  });
+
   tools.set("godot_runtime_status", {
     description:
       "Get runtime automation harness status and viewport metadata from the currently running game.",

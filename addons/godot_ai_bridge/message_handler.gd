@@ -66,6 +66,8 @@ func _dispatch(method: String, params: Dictionary) -> Dictionary:
 			return _handle_stop_scene(params)
 		"info.project":
 			return _handle_get_project_info(params)
+		"project.file_logging":
+			return _handle_configure_file_logging(params)
 		"runtime.status":
 			return await _handle_runtime_status(params)
 		"runtime.wait":
@@ -332,6 +334,27 @@ func _handle_get_project_info(_params: Dictionary) -> Dictionary:
 			"godot_version": Engine.get_version_info().string
 		}
 	}
+
+
+func _handle_configure_file_logging(params: Dictionary) -> Dictionary:
+	# Explicit opt-in only: this is never called automatically.
+	if not params.has("enable") or typeof(params["enable"]) != TYPE_BOOL:
+		return {"error": {"code": -32602, "message": "Invalid params: 'enable' (boolean) is required"}}
+	var enabled: bool = params["enable"]
+	var setting_key := _file_logging_setting_key()
+	ProjectSettings.set_setting(setting_key, enabled)
+	var result := {"setting": setting_key, "enabled": enabled, "requires_restart": true}
+	# Desktop editors may carry a ".pc" platform override that takes precedence over the base setting.
+	var override_key := setting_key + ".pc"
+	if ProjectSettings.has_setting(override_key):
+		ProjectSettings.set_setting(override_key, enabled)
+		result["override_setting"] = override_key
+	var save_error := ProjectSettings.save()
+	if save_error != OK:
+		return {"error": {"code": -32000, "message": "Failed to save project settings (error %d)" % save_error}}
+	result["saved"] = true
+	result["message"] = "File logging %s in project settings. Restart the Godot editor and re-run the game for it to take effect." % ("enabled" if enabled else "disabled")
+	return {"result": result}
 
 
 func _handle_refresh_filesystem(_params: Dictionary) -> Dictionary:
@@ -873,9 +896,10 @@ func _runtime_capture_status() -> Dictionary:
 	if logging_enabled:
 		capture["message"] = "Runtime log capture unavailable: file logging is enabled but the log file could not be found or read (%s). Check debug/file_logging/log_path, then restart the editor and the running game." % str(log_info.get("error", "unknown error"))
 	else:
-		capture["message"] = "Runtime log capture unavailable: file logging is disabled or the log file cannot be found. Enable it in Project Settings > Debug > File Logging > Enable File Logging (%s), check debug/file_logging/log_path, then restart the editor and the running game." % setting_key
+		capture["message"] = "Runtime log capture unavailable: file logging is disabled or the log file cannot be found. Enable it in Project Settings > Debug > File Logging > Enable File Logging (%s), check debug/file_logging/log_path, then restart the editor and the running game. Or call godot_editor_configure_file_logging with enable: true (modifies project.godot)." % setting_key
 	capture["hint"] = {
 		"setting": setting_key,
+		"tool": "godot_editor_configure_file_logging",
 		"log_path_setting": "debug/file_logging/log_path",
 		"enabled": logging_enabled,
 		"steps": [

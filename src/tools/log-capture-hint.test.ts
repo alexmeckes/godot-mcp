@@ -36,6 +36,11 @@ describe("runtime log capture hint", () => {
     expect(body).toContain('"setting": setting_key');
   });
 
+  it("points to the opt-in tool without enabling logging itself", () => {
+    expect(body).toContain('"tool": "godot_editor_configure_file_logging"');
+    expect(body).toContain("godot_editor_configure_file_logging with enable: true");
+  });
+
   it("does not coerce a possibly-null setting with bool() directly", () => {
     expect(body).not.toMatch(/bool\(\s*ProjectSettings\.get_setting/);
     expect(enabledReader).toContain("!= null");
